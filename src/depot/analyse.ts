@@ -4,6 +4,7 @@ import {
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
+import { bildeVerbuende, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
 
@@ -61,7 +62,13 @@ export interface HofAnalyse {
   torSeite: Map<number, Seite>;
   /** Fahrflächen, die breit genug miteinander verbunden sind (mindestens die kleinste Zufahrtsbreite). */
   fahrNachbarn: Map<number, number[]>;
+  /** Kapazität je einzelnem Rechteck (wie vor dem Verbund). */
   kapazitaet: Map<number, Kapazitaet>;
+  /** Bauteil-Verbünde (A3d-1); jedes Bauteil gehört zu genau einem, Einzelrechtecke zu einem Verbund aus einem Teil. */
+  verbuende: Verbund[];
+  verbundVon: Map<number, Verbund>;
+  /** Kapazität je Verbund (Schlüssel: Verbund-Id) nach der Grundregel A3d-3. */
+  verbundKapazitaet: Map<number, Kapazitaet>;
   summe: HofSumme;
 }
 
@@ -123,6 +130,18 @@ export function kapazitaetVon(b: Bauteil, zugang: Kontakt[], ctx: HofKontext): K
       return { art: "tankstelle", zapfsaeulen: felder(b, bt.feldA!, bt.feldB!) };
     }
     case "lager":
+    case "buero":
+    case "toilette":
+    case "kueche":
+    case "pausenraum":
+      return raumKapazitaet(b.typ, flaeche, cfg);
+  }
+}
+
+/** Kapazität von Lager und Räumen nach der Fläche (A2-18, A2-19); für einen Verbund die Gesamtfläche (A3d-6). */
+export function raumKapazitaet(typ: "lager" | "buero" | "toilette" | "kueche" | "pausenraum", flaeche: number, cfg: BetriebshofConfig): Kapazitaet {
+  switch (typ) {
+    case "lager":
       return { art: "lager", lagereinheiten: Math.floor(flaeche * cfg.lagereinheitenProM2 + EPS) };
     case "buero":
       return { art: "buero" };
@@ -135,6 +154,62 @@ export function kapazitaetVon(b: Bauteil, zugang: Kontakt[], ctx: HofKontext): K
     case "pausenraum":
       return { art: "pausenraum", plaetze: Math.max(0, Math.floor((flaeche - cfg.pausenraumGrundM2) / cfg.pausenraumM2ProPerson + EPS)) };
   }
+}
+
+/** Summe der Kapazitäten der Teile eines Verbunds (gleicher Typ). */
+export function summeDerTeile(kaps: Kapazitaet[]): Kapazitaet {
+  const k0 = kaps[0];
+  const sum = (feld: string) => kaps.reduce((s, k) => s + ((k as unknown as Record<string, number>)[feld] ?? 0), 0);
+  switch (k0.art) {
+    case "halle": {
+      const jeBauart: Record<string, number> = {};
+      for (const k of kaps) if (k.art === "halle") for (const [b, v] of Object.entries(k.jeBauart)) jeBauart[b] = (jeBauart[b] ?? 0) + v;
+      return { art: "halle", plaetze: sum("plaetze"), jeBauart };
+    }
+    case "werkstatt":
+      return { art: "werkstatt", arbeitsplaetze: sum("arbeitsplaetze") };
+    case "waschanlage":
+      return { art: "waschanlage", busseJeStunde: sum("busseJeStunde") };
+    case "tankstelle":
+      return { art: "tankstelle", zapfsaeulen: sum("zapfsaeulen") };
+    case "lager":
+      return { art: "lager", lagereinheiten: sum("lagereinheiten") };
+    case "toilette":
+      return { art: "toilette", toiletten: sum("toiletten"), beschaeftigte: sum("beschaeftigte") };
+    case "kueche":
+      return { art: "kueche", plaetze: sum("plaetze") };
+    case "pausenraum":
+      return { art: "pausenraum", plaetze: sum("plaetze") };
+    default:
+      return k0;
+  }
+}
+
+/** Grundregel A3d-3: je Kennzahl der größere Wert aus Verbundrechnung und Summe der Teile. */
+export function groessere(a: Kapazitaet, b: Kapazitaet): Kapazitaet {
+  if (a.art !== b.art) return a;
+  const out = { ...a } as unknown as Record<string, unknown>;
+  const bb = b as unknown as Record<string, unknown>;
+  for (const [k, v] of Object.entries(out)) {
+    if (typeof v === "number" && typeof bb[k] === "number") out[k] = Math.max(v, bb[k] as number);
+    else if (v && typeof v === "object" && bb[k] && typeof bb[k] === "object") {
+      const m: Record<string, number> = { ...(v as Record<string, number>) };
+      for (const [x, w] of Object.entries(bb[k] as Record<string, number>)) m[x] = Math.max(m[x] ?? 0, w);
+      out[k] = m;
+    }
+  }
+  return out as unknown as Kapazitaet;
+}
+
+/**
+ * Rechnung über den ganzen Verbund (A3d-4 bis A3d-6), oder null, wenn der Typ (noch) keine eigene Verbundrechnung hat;
+ * dann gilt die Summe der Teile.
+ */
+export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKontext): Kapazitaet | null {
+  if (teile.length < 2) return null;
+  const flaeche = teile.reduce((s, b) => s + b.b * b.t, 0);
+  if (typ === "lager" || typ === "buero" || typ === "toilette" || typ === "kueche" || typ === "pausenraum") return raumKapazitaet(typ, flaeche, ctx.cfg);
+  return null;
 }
 
 /** Stirnseiten (kurze Seiten) eines Rechtecks. */
@@ -371,13 +446,25 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   const kapazitaet = new Map<number, Kapazitaet>();
   for (const b of alle) kapazitaet.set(b.id, kapazitaetVon(b, zugang.get(b.id) ?? [], ctx));
 
+  // Verbünde (A3d-1): Kapazität nach der Grundregel A3d-3. Die Summe der Teile zählt nur verbundene Teile (wie bisher);
+  // die Rechnung über den ganzen Verbund nur, wenn alle Teile verbunden sind.
+  const { verbuende, von: verbundVon } = bildeVerbuende(alle, cfg);
+  const verbundKapazitaet = new Map<number, Kapazitaet>();
+  for (const v of verbuende) {
+    const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
+    const mitVerbindung = teile.filter((b) => verbunden.has(b.id));
+    const summeTeile = summeDerTeile((mitVerbindung.length ? mitVerbindung : teile).map((b) => kapazitaet.get(b.id)!));
+    const ganz = mitVerbindung.length === teile.length ? verbundRechnung(v.typ, teile, ctx) : null;
+    verbundKapazitaet.set(v.id, ganz ? groessere(ganz, summeTeile) : summeTeile);
+  }
+
   const summe: HofSumme = {
     stellplaetze: 0, hallenplaetze: 0, abstellplaetze: 0, werkstattArbeitsplaetze: 0, zapfsaeulen: 0, ladepunkte: 0,
     waschBusseJeStunde: 0, lagereinheiten: 0, toilettenBeschaeftigte: 0, kuechenPlaetze: 0, pausenPlaetze: 0,
   };
-  for (const b of alle) {
-    if (!verbunden.has(b.id)) continue;
-    const k = kapazitaet.get(b.id)!;
+  for (const v of verbuende) {
+    if (!v.teile.some((id) => verbunden.has(id))) continue;
+    const k = verbundKapazitaet.get(v.id)!;
     if (k.art === "stellplatz") summe.stellplaetze++;
     else if (k.art === "halle") summe.hallenplaetze += k.plaetze;
     else if (k.art === "werkstatt") summe.werkstattArbeitsplaetze += k.arbeitsplaetze;
@@ -397,7 +484,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   if (!alle.some((b) => b.typ === "werkstatt" && verbunden.has(b.id))) fehltFuerBetrieb.push("werkstatt");
   if (!alle.some((b) => b.typ === "buero" && verbunden.has(b.id))) fehltFuerBetrieb.push("buero");
   const gueltig = fehler.length === 0;
-  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, summe };
+  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, verbundKapazitaet, summe };
 }
 
 /** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze.) */
