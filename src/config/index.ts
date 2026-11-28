@@ -296,6 +296,12 @@ export interface BetriebshofConfig {
   zufahrtMinM: number;
   gegenverkehrAbM: number;
   gebaeudeKontaktMinM: number;
+  /** Bauteil-Verbund: gemeinsame Kante, ab der zwei Rechtecke gleichen Typs ein Bauteil werden (Konzept: 1 m, A3d-1). */
+  verbundKontaktMinM: number;
+  /** Typen, die zu einem Verbund verschmelzen (A3d-2). Stellplatz, Ladeplatz, Tor und Fahrweg verschmelzen nie. */
+  verbundTypen: string[];
+  /** Stellplatzfläche: Breite der Fahrgassen (A3d-8) und Bus für die Platzgröße bei leerem Fuhrpark (A3d-7). */
+  stellflaeche: { gassenbreiteM: number; standardBus: { laengeM: number; breiteM: number } };
   /** Kleinste Seite einer Fahrfläche, auf der ein Bus vorwärts wenden kann (Wendemöglichkeit). */
   wendeflaecheMinM: number;
   hofGeschwindigkeitKmh: number;
@@ -374,6 +380,9 @@ export function validateConfig(c: unknown): Config {
   if (Math.min(...b.raster) !== 1) bad("betriebshof.raster: kleinste Rastergröße 1 m");
   if (!(b.hofGeschwindigkeitKmh > 0) || !(b.abrissErstattung >= 0 && b.abrissErstattung <= 1)) bad("betriebshof");
   if (!(b.wendeflaecheMinM > 0)) bad("betriebshof.wendeflaecheMinM");
+  if (!(b.verbundKontaktMinM > 0) || !Array.isArray(b.verbundTypen) || b.verbundTypen.some((x) => ["tor", "fahrweg", "stellplatz", "ladeplatz"].includes(x))) bad("betriebshof.verbund");
+  const sf = b.stellflaeche;
+  if (!sf || !(sf.gassenbreiteM > 0) || !(sf.standardBus?.laengeM > 0) || !(sf.standardBus?.breiteM > 0)) bad("betriebshof.stellflaeche");
   for (const typ of ["tor", "fahrweg", "stellplatz", "halle", "werkstatt", "waschanlage", "lager", "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum"]) {
     const bt = b.bauteile?.[typ];
     if (!bt || !(bt.kostenEurM2 >= 0) || !/^#[0-9a-f]{6}$/i.test(bt.farbe) || (!bt.nachBus && !(bt.minA > 0 && bt.minB >= bt.minA))) bad(`betriebshof.bauteile.${typ}`);

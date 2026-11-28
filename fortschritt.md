@@ -202,6 +202,10 @@ Tests: `tests/dienste.test.ts` (Handrechnungen und Grenzfälle aller Regeln), `t
 
 Unabhängige Prüfung (Subagent, 26.11.2026): kein Fehler, der ein Kriterium ganz bricht; Regeln stimmen mit den Normtexten und Annahmen überein. Behoben mit Regressionstests: Klick in der Zeitleiste wirkte nach dem Ersetzen des Editors nicht mehr; "Neuer Dienst" und "Bearbeiten" verwarfen einen Entwurf mit ungespeicherten Änderungen ohne Hinweis; "Umlauf bis zur Ablösung" nahm den ersten freien Bereich statt des Bereichs vor der Ablösung; "Rest des Umlaufs" nahm das letzte Stück im Array statt des zeitlich letzten; fehlendes Leerzeichen in der Haltestellensuche; aneinandergrenzende Stücke ergaben eine Pause statt Wendezeit; Variante ohne Start oder Ziel galt still als Betriebshof; Feld "hart" ohne Wirkung bei Abgeltung und Nachtarbeit entfernt; Ausnahme 9,5 h im Tarif ergänzt; leere Stücke und zu lange Nummern beim Laden abgelehnt; fehlende Grenzfälle (Abgeltung genau ein Sechstel, 6:00 h am Stück, 9:00 h Arbeit, Teilungen über echte Pausen, VO 15 dann 30, Tarifwarnungen, Nachtdienst genau 2:00 h, Teilung 1:59:50 h). Beim Testen selbst gefunden: Nach einer Änderung der Dienstnummer zeigte Esc keinen neuen Hinweis.
 
+## Etappe 3d: Betriebshof-Ausbau (in Arbeit)
+
+Von Koko am 28.11.2026 bestätigt: Abnahmekriterien 1 bis 15 (Kriterium 12 mit Kokos Änderung: Stellplatzflächen verschmelzen nur zu genau einem Rechteck), Annahmen A3d-1 bis A3d-18. Bau in zehn Schritten mit je einem Commit: Annahmen und Konfiguration; Verbund mit Lager und Räumen; Werkstatt und Tankstelle; Halle; Stellplatzfläche mit Speichern; Anbindung und Wege; Platzzuweisung und Abriss; Editor; Nachtrag Haltestellensuche; Rauchtest und Browsertest.
+
 ## Merkposten für spätere Etappen
 
 - Krankheit, Urlaub und Reservefahrer (Ausfälle): Etappe 5 (Kokos Entscheidung zu F11 vom 26.11.2026).
