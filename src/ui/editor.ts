@@ -4,9 +4,11 @@ import {
   abreissen, BAUTEIL_TYPEN, bauen, baukostenEur, groessterJeBauart, mindestmass, passtBus, setzeLadeleistung, zukaufen, zukaufHoechstM, zukaufKostenEur,
   type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext,
 } from "../depot/hof";
-import type { Seite } from "../depot/rechteck";
+import { kontakt, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { abrissErlaubt, anbauVerschiebtBelegte, umzuegeBeimAbriss, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { abrissErlaubt, aendereFlaeche, anbauVerschiebtBelegte, umzuegeBeimAbriss, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { stellflaechenMuster, type Aufstellung } from "../depot/stellflaeche";
+import { platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
 import { torAnbindung } from "../world/standorte";
@@ -77,6 +79,8 @@ export function oeffneEditor(k: EditorKontext): void {
   let werkzeug: BauteilTyp | "auswahl" = "auswahl";
   let raster = cfg.rasterStandard;
   let ausgewaehlt: number | null = null;
+  /** Gewählter Platz einer Stellplatzfläche, "Verbund-Id:Nummer" (Klick oder Auswahlliste zeigt Weg und Zeit). */
+  let ausgewaehlterPlatz: string | null = null;
   let analyse: HofAnalyse = analysiereHof(hof, k.ctx);
   let wege: HofWege = berechneWege(hof, analyse, cfg);
 
@@ -105,9 +109,17 @@ export function oeffneEditor(k: EditorKontext): void {
   const [ly, ey] = feld("e-y", t("editor.y"));
   const [lb, eb] = feld("e-b", t("editor.breite"));
   const [lt, et] = feld("e-t", t("editor.tiefe"));
+  // Stellplatzfläche (A3d-7, A3d-9): Platzgröße und Aufstellung, nur bei diesem Werkzeug sichtbar
+  const platzWahl = h("select", { id: "e-platzgroesse", "data-testid": "flaeche-platzgroesse" });
+  const aufstellungWahl = h("select", { id: "e-aufstellung", "data-testid": "flaeche-aufstellung" },
+    ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: t(`aufstellung.${a}`) })));
+  const flaechenEinstellung = h("div", { class: "zweispaltig", "data-testid": "flaeche-einstellung", hidden: true },
+    h("label", { for: "e-platzgroesse", text: t("editor.flaeche.platzgroesse") }), platzWahl,
+    h("label", { for: "e-aufstellung", text: t("editor.flaeche.aufstellung") }), aufstellungWahl);
+  for (const x of [platzWahl, aufstellungWahl]) x.addEventListener("change", zeigeBaukosten);
   const bauKnopf = h("button", { type: "submit", class: "primaer", "data-testid": "editor-bauen", text: t("editor.bauen") });
   const bauKosten = h("p", { class: "hilfe", "data-testid": "editor-baukosten" });
-  const eingabe = h("form", { class: "eingabe", "data-testid": "editor-eingabe" }, h("h3", { text: t("editor.eingabe") }), h("div", { class: "zweispaltig" }, lx, ex, ly, ey, lb, eb, lt, et), bauKosten, bauKnopf);
+  const eingabe = h("form", { class: "eingabe", "data-testid": "editor-eingabe" }, h("h3", { text: t("editor.eingabe") }), h("div", { class: "zweispaltig" }, lx, ex, ly, ey, lb, eb, lt, et), flaechenEinstellung, bauKosten, bauKnopf);
   eingabe.addEventListener("submit", (e) => {
     e.preventDefault();
     if (werkzeug === "auswahl") return melde(t("editor.erstWerkzeug"));
@@ -170,8 +182,36 @@ export function oeffneEditor(k: EditorKontext): void {
     },
   };
 
+  /** Platzgrößen zur Auswahl: längster Bus im Fuhrpark (Standard, wenn es Busse gibt), größter Bus je Bauart, Standard bei leerem Fuhrpark (A3d-7). */
+  function platzGroessen(): { wert: string; text: string; wahl: Omit<FlaechenWahl, "aufstellung"> }[] {
+    const out: { wert: string; text: string; wahl: Omit<FlaechenWahl, "aufstellung"> }[] = [];
+    const mass = (m: { laengeM: number; breiteM: number }) => {
+      const p = platzbedarf(m, cfg);
+      return { platzKurzM: p.kurz, platzLangM: p.lang };
+    };
+    const flotte = k.busse?.() ?? [];
+    if (flotte.length) {
+      const laengster = flotte.reduce((a, b) => (b.laengeM > a.laengeM ? b : a));
+      out.push({ wert: "fuhrpark", text: t("editor.flaeche.fuhrpark", { l: zahl(laengster.laengeM), b: zahl(laengster.breiteM) }), wahl: mass({ laengeM: laengster.laengeM, breiteM: Math.max(...flotte.map((x) => x.breiteM)) }) });
+    } else {
+      const sb = cfg.stellflaeche.standardBus;
+      out.push({ wert: "standard", text: t("editor.flaeche.standard", { l: zahl(sb.laengeM), b: zahl(sb.breiteM) }), wahl: mass(sb) });
+    }
+    for (const [bauart, m] of Object.entries(groessterJeBauart(k.ctx.busse))) out.push({ wert: `bauart:${bauart}`, text: t("editor.flaeche.bauart", { bauart, l: zahl(m.laengeM), b: zahl(m.breiteM) }), wahl: mass(m) });
+    return out;
+  }
+  function flaechenWahl(): FlaechenWahl {
+    const g = platzGroessen().find((x) => x.wert === platzWahl.value) ?? platzGroessen()[0];
+    return g ? { ...g.wahl, aufstellung: aufstellungWahl.value as Aufstellung } : standardFlaeche(cfg);
+  }
+
   function waehleWerkzeug(w: BauteilTyp | "auswahl") {
     werkzeug = w;
+    flaechenEinstellung.hidden = w !== "stellflaeche";
+    if (w === "stellflaeche") {
+      const alt = platzWahl.value;
+      platzWahl.replaceChildren(...platzGroessen().map((g) => h("option", { value: g.wert, text: g.text, selected: g.wert === alt })));
+    }
     if (w !== "auswahl") {
       const m = mindestmass(w, k.ctx);
       const r = (x: number) => Math.ceil(x / raster - 1e-9) * raster;
@@ -185,6 +225,12 @@ export function oeffneEditor(k: EditorKontext): void {
 
   function zeigeBaukosten() {
     bauKosten.textContent = werkzeug === "auswahl" ? t("editor.auswahlHilfe") : t("editor.baukosten", { kosten: euro(baukostenEur(werkzeug, { b: Number(eb.value) || 0, t: Number(et.value) || 0 }, cfg)) });
+    // Stellplatzfläche: Zahl der Plätze sofort (Konzept)
+    if (werkzeug === "stellflaeche") {
+      const w = flaechenWahl();
+      const m = stellflaechenMuster({ x: 0, y: 0, b: Number(eb.value) || 0, t: Number(et.value) || 0 }, w.platzKurzM, w.platzLangM, w.aufstellung, cfg.stellflaeche.gassenbreiteM);
+      bauKosten.textContent += " " + t("editor.flaeche.vorschau", { n: m.plaetze.length, gassen: m.gassen.length });
+    }
   }
 
   /** Meldung unter dem Bauen: Fehler rot mit Warnzeichen, Erfolg neutral. */
@@ -195,7 +241,7 @@ export function oeffneEditor(k: EditorKontext): void {
 
   function versucheBau(r: { x: number; y: number; b: number; t: number }) {
     if (werkzeug === "auswahl") return;
-    const e = bauen(hof, k.spiel, werkzeug, r, k.ctx);
+    const e = bauen(hof, k.spiel, werkzeug, r, k.ctx, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
     if (!e.ok) {
       const m = mindestmass(werkzeug, k.ctx);
       melde(t(`editor.baufehler.${e.fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang) }));
@@ -230,6 +276,13 @@ export function oeffneEditor(k: EditorKontext): void {
       h("p", { class: a.gueltig ? "ok" : "schlecht", "data-testid": "editor-gueltig", text: a.gueltig ? t("editor.gueltig") : t("editor.ungueltig") }),
       a.fehler.length ? h("ul", { "data-testid": "editor-fehler" }, ...a.fehler.map((f) => h("li", { text: meldungText(f) }))) : null,
       a.warnungen.length ? h("ul", { class: "warnung", "data-testid": "editor-warnungen" }, ...a.warnungen.map((f) => h("li", { text: t("zeichen.warnung", { text: meldungText(f) }) }))) : null,
+      a.nichtVerschmolzenGrund.size
+        ? h("ul", { class: "hilfe", "data-testid": "editor-hinweise" },
+            ...[...a.nichtVerschmolzenGrund].map(([id, grund]) => {
+              const b = hof.bauteile.find((x) => x.id === id)!;
+              return h("li", { text: `${bezeichnung(b)}: ${t(`editor.nichtVerschmolzen.${grund}`)}` });
+            }))
+        : null,
       h("p", { "data-testid": "editor-betrieb", class: a.betriebsbereit ? "ok" : "schlecht", text: a.betriebsbereit ? t("editor.betriebsbereit") : t("editor.nichtBetriebsbereit", { fehlt: a.fehltFuerBetrieb.map(bauteilName).join(", ") || t("editor.keinWert") }) }),
       ].filter((x) => x !== null),
     );
@@ -239,7 +292,7 @@ export function oeffneEditor(k: EditorKontext): void {
     summen.replaceChildren(
       h("h3", { text: t("editor.kapazitaeten") }),
       h("dl", { class: "werte" },
-        h("dt", { text: t("editor.sum.abstellplaetze") }), h("dd", { "data-testid": "sum-abstellplaetze", text: t("editor.sum.abstellplaetzeWert", { n: s.abstellplaetze, stell: s.stellplaetze, halle: s.hallenplaetze }) }),
+        h("dt", { text: t("editor.sum.abstellplaetze") }), h("dd", { "data-testid": "sum-abstellplaetze", text: t("editor.sum.abstellplaetzeWert", { n: s.abstellplaetze, stell: s.stellplaetze, halle: s.hallenplaetze, flaeche: s.flaechenplaetze }) }),
         h("dt", { text: t("editor.sum.werkstatt") }), h("dd", { "data-testid": "sum-werkstatt", text: String(s.werkstattArbeitsplaetze) }),
         h("dt", { text: t("editor.sum.zapfsaeulen") }), h("dd", { text: String(s.zapfsaeulen) }),
         h("dt", { text: t("editor.sum.ladepunkte") }), h("dd", { text: String(s.ladepunkte) }),
@@ -250,11 +303,20 @@ export function oeffneEditor(k: EditorKontext): void {
         h("dt", { text: t("editor.grundstueck") }), h("dd", { "data-testid": "editor-grundstueck", text: t("editor.grundstueckWert", { b: f.b, t: f.t, flaeche: zahl(f.b * f.t), preis: hof.grundstueck.preisEurM2 }) }),
       ),
     );
+    const knopfFuer = (b: Bauteil) => {
+      const knopf = h("button", { type: "button", class: "listeneintrag", "aria-pressed": String(b.id === ausgewaehlt), "data-testid": `bauteil-${b.id}`, text: t(analyse.verbunden.has(b.id) ? "editor.listeneintrag" : "editor.listeneintragFehler", { name: bezeichnung(b), b: b.b, t: b.t }) });
+      knopf.addEventListener("click", () => ((ausgewaehlt = b.id), (ausgewaehlterPlatz = null), zeichne()));
+      return knopf;
+    };
+    // Verbünde mit mehreren Teilen: Überschrift mit der Kapazität des Verbunds, darunter die Teile (je ein Knopf)
     liste.replaceChildren(
-      ...hof.bauteile.map((b) => {
-        const knopf = h("button", { type: "button", class: "listeneintrag", "aria-pressed": String(b.id === ausgewaehlt), "data-testid": `bauteil-${b.id}`, text: t(analyse.verbunden.has(b.id) ? "editor.listeneintrag" : "editor.listeneintragFehler", { name: bezeichnung(b), b: b.b, t: b.t }) });
-        knopf.addEventListener("click", () => ((ausgewaehlt = b.id), zeichne()));
-        return knopf;
+      ...analyse.verbuende.flatMap((v) => {
+        const teile = v.teile.map((id) => hof.bauteile.find((b) => b.id === id)!);
+        if (teile.length < 2) return [knopfFuer(teile[0])];
+        return [
+          h("p", { class: "verbundkopf", "data-testid": `verbund-${v.id}`, text: t("editor.verbund", { name: bauteilName(v.typ), n: teile.length, kapazitaet: kapazitaetText(analyse.verbundKapazitaet.get(v.id)!) }) }),
+          ...teile.map(knopfFuer),
+        ];
       }),
     );
     zeichneAuswahl();
@@ -275,6 +337,11 @@ export function oeffneEditor(k: EditorKontext): void {
       h("p", { text: analyse.verbunden.has(b.id) ? t("editor.verbunden") : t("editor.nichtVerbunden") }),
     ];
     if (w) zeilen.push(h("p", { "data-testid": "auswahl-weg", class: "fett", text: t("editor.weg", { m: zahl(w.laengeM), s: zahl(w.fahrzeitS), kmh: cfg.hofGeschwindigkeitKmh }) }));
+    const v = analyse.verbundVon.get(b.id);
+    if (v && v.teile.length > 1) zeilen.push(h("p", { "data-testid": "auswahl-verbund", class: "fett", text: t("editor.verbund", { name: bauteilName(v.typ), n: v.teile.length, kapazitaet: kapazitaetText(analyse.verbundKapazitaet.get(v.id)!) }) }));
+    const grund = analyse.nichtVerschmolzenGrund.get(b.id);
+    if (grund) zeilen.push(h("p", { "data-testid": "auswahl-nicht-verschmolzen", class: "warnung", text: t(`editor.nichtVerschmolzen.${grund}`) }));
+    if (b.typ === "stellflaeche" && v) zeilen.push(...flaechenAuswahl(b, v.id));
     if (b.typ === "stellplatz" || b.typ === "ladeplatz") {
       const passt = Object.entries(groessterJeBauart(k.ctx.busse)).filter(([, m]) => passtBus(m, b, cfg)).map(([n]) => n);
       zeilen.push(h("p", { text: t("editor.passendeBauarten", { liste: passt.join(", ") || t("editor.keinWert") }) }));
@@ -320,6 +387,61 @@ export function oeffneEditor(k: EditorKontext): void {
     auswahl.replaceChildren(...zeilen.filter((z): z is Node => !!z));
   }
 
+  /** Stellplatzfläche in der Auswahl: erreichbare Plätze, Platz wählen (Weg und Zeit, ohne Maus), Platzgröße und Aufstellung ändern. */
+  function flaechenAuswahl(b: Bauteil, verbundId: number): Node[] {
+    const fl = analyse.flaechen.get(verbundId);
+    if (!fl) return [];
+    const out: Node[] = [h("p", { "data-testid": "auswahl-flaeche", text: t("editor.flaeche.erreichbar", { n: fl.erreichbar, gesamt: fl.muster.plaetze.length }) })];
+    const wahl = h("select", { id: "e-platz", "data-testid": "auswahl-platz" },
+      h("option", { value: "", text: t("editor.flaeche.platzWaehlen") }),
+      ...fl.muster.plaetze.filter((pl) => fl.angeschlossen[pl.gasse]).map((pl) => h("option", { value: `${verbundId}:${pl.nr}`, selected: ausgewaehlterPlatz === `${verbundId}:${pl.nr}`, text: t("editor.flaeche.platz", { nr: pl.nr }) })));
+    wahl.addEventListener("change", () => ((ausgewaehlterPlatz = wahl.value || null), zeichne()));
+    out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-platz", text: t("editor.flaeche.platzLabel") }), wahl));
+    const pw = ausgewaehlterPlatz ? wege.flaechenPlaetze.get(ausgewaehlterPlatz) : undefined;
+    if (pw) out.push(h("p", { "data-testid": "auswahl-platz-weg", class: "fett", text: t("editor.flaeche.platzWeg", { nr: ausgewaehlterPlatz!.split(":")[1], m: zahl(pw.laengeM), s: zahl(pw.fahrzeitS), kmh: cfg.hofGeschwindigkeitKmh }) }));
+    // Platzgröße oder Aufstellung ändern: gesperrt, wenn ein Bus seinen Platz verlöre (A3d-13)
+    const neuGroesse = h("select", { id: "e-neu-groesse", "data-testid": "auswahl-flaeche-groesse" }, ...platzGroessen().map((g) => h("option", { value: g.wert, text: g.text })));
+    const neuAufstellung = h("select", { id: "e-neu-aufstellung", "data-testid": "auswahl-flaeche-aufstellung" },
+      ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: t(`aufstellung.${a}`), selected: a === b.aufstellung })));
+    const aendern = h("button", { type: "button", "data-testid": "auswahl-flaeche-aendern", text: t("editor.flaeche.aendern") });
+    aendern.addEventListener("click", () => {
+      const g = platzGroessen().find((x) => x.wert === neuGroesse.value)!;
+      const ok = aendereFlaeche(hof, b.id, { ...g.wahl, aufstellung: neuAufstellung.value as Aufstellung }, k.belegung?.() ?? [], k.ctx);
+      if (!ok) return melde(t("editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
+      melde(t("editor.flaeche.geaendert", { name: bezeichnung(b) }), true);
+      ausgewaehlterPlatz = null;
+      aenderung();
+    });
+    out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-neu-groesse", text: t("editor.flaeche.platzgroesse") }), neuGroesse, h("label", { for: "e-neu-aufstellung", text: t("editor.flaeche.aufstellung") }), neuAufstellung), aendern);
+    return out;
+  }
+
+  /** Außenkanten eines Verbunds: Kanten der Teile ohne die gemeinsamen Kanten (Umriss als eine Form). */
+  function aussenKanten(teile: Bauteil[]): [number, number, number, number][] {
+    const out: [number, number, number, number][] = [];
+    for (const a of teile) {
+      const kanten: { s: "n" | "o" | "s" | "w"; von: number; bis: number }[] = [
+        { s: "n", von: a.x, bis: a.x + a.b }, { s: "s", von: a.x, bis: a.x + a.b }, { s: "w", von: a.y, bis: a.y + a.t }, { s: "o", von: a.y, bis: a.y + a.t },
+      ];
+      for (const kante of kanten) {
+        let stuecke: [number, number][] = [[kante.von, kante.bis]];
+        for (const b of teile) {
+          if (b === a) continue;
+          const k2 = kontakt(a, b);
+          if (!k2 || k2.seite !== kante.s) continue;
+          stuecke = stuecke.flatMap(([p, q]) => [[p, Math.min(q, k2.von)], [Math.max(p, k2.bis), q]] as [number, number][]).filter(([p, q]) => q - p > 1e-9);
+        }
+        for (const [p, q] of stuecke) {
+          if (kante.s === "n") out.push([p, a.y, q, a.y]);
+          else if (kante.s === "s") out.push([p, a.y + a.t, q, a.y + a.t]);
+          else if (kante.s === "w") out.push([a.x, p, a.x, q]);
+          else out.push([a.x + a.b, p, a.x + a.b, q]);
+        }
+      }
+    }
+    return out;
+  }
+
   // Zeichnen der Draufsicht
   let vorschau: SVGElement | null = null;
   function zeichne() {
@@ -343,7 +465,8 @@ export function oeffneEditor(k: EditorKontext): void {
     svg.append(linien);
     for (const b of hof.bauteile) {
       const g = NS("g", { "data-bauteil": b.id, "data-typ": b.typ });
-      g.append(NS("rect", { x: b.x, y: b.y, width: b.b, height: b.t, fill: cfg.bauteile[b.typ].farbe, stroke: Z.bauteilRand, "stroke-width": 1, "vector-effect": "non-scaling-stroke" }));
+      const imVerbund = (analyse.verbundVon.get(b.id)?.teile.length ?? 1) > 1;
+      g.append(NS("rect", { x: b.x, y: b.y, width: b.b, height: b.t, fill: cfg.bauteile[b.typ].farbe, stroke: imVerbund ? "none" : Z.bauteilRand, "stroke-width": 1, "vector-effect": "non-scaling-stroke" }));
       const verbunden = analyse.verbunden.has(b.id);
       if (!verbunden) g.append(NS("rect", { x: b.x, y: b.y, width: b.b, height: b.t, fill: "url(#schraffur)", stroke: Z.nichtVerbunden, "stroke-width": 2, "stroke-dasharray": "4 3", "vector-effect": "non-scaling-stroke" }));
       const seite = analyse.torSeite.get(b.id);
@@ -358,6 +481,29 @@ export function oeffneEditor(k: EditorKontext): void {
       const text = NS("text", { x: b.x + b.b / 2, y: b.y + b.t / 2, "font-size": groesse, "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text, "pointer-events": "none" });
       text.textContent = beschriftung;
       g.append(text);
+      svg.append(g);
+    }
+    // Verbünde als eine Form: Umriss aus den Außenkanten (Verschmelzen sichtbar)
+    for (const v of analyse.verbuende) {
+      if (v.teile.length < 2) continue;
+      const g = NS("g", { "data-testid": "verbund-umriss", "data-verbund": v.id });
+      for (const [x1, y1, x2, y2] of aussenKanten(v.teile.map((id) => hof.bauteile.find((b) => b.id === id)!)))
+        g.append(NS("line", { x1, y1, x2, y2, stroke: Z.bauteilRand, "stroke-width": 2, "vector-effect": "non-scaling-stroke" }));
+      svg.append(g);
+    }
+    // Stellplatzflächen: Gassen, Plätze mit Nummer, ungenutzte Fläche schraffiert
+    for (const fl of analyse.flaechen.values()) {
+      const g = NS("g", { "data-testid": "flaeche-muster", "data-flaeche": fl.id, "pointer-events": "none" });
+      fl.muster.gassen.forEach((r, gi) =>
+        g.append(NS("rect", { x: r.x, y: r.y, width: r.b, height: r.t, fill: cfg.bauteile.fahrweg.farbe, "fill-opacity": fl.angeschlossen[gi] ? 0.9 : 0.4, "data-testid": "flaeche-gasse" })));
+      for (const r of fl.muster.ungenutzt) g.append(NS("rect", { x: r.x, y: r.y, width: r.b, height: r.t, fill: "url(#schraffur)", "data-testid": "flaeche-ungenutzt" }));
+      for (const pl of fl.muster.plaetze) {
+        const gewaehlt = ausgewaehlterPlatz === `${fl.id}:${pl.nr}`;
+        g.append(NS("rect", { x: pl.x, y: pl.y, width: pl.b, height: pl.t, fill: "none", stroke: gewaehlt ? Z.auswahl : Z.bauteilRand, "stroke-width": gewaehlt ? 3 : 0.5, "vector-effect": "non-scaling-stroke" }));
+        const nr = NS("text", { x: pl.x + pl.b / 2, y: pl.y + pl.t / 2, "font-size": Math.min(1.4, Math.min(pl.b, pl.t) * 0.4), "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text });
+        nr.textContent = String(pl.nr);
+        g.append(nr);
+      }
       svg.append(g);
     }
     // Busse als kleine Rechtecke auf ihren Plätzen (Konzept: Optik), in ihrer Lackierung
@@ -386,7 +532,7 @@ export function oeffneEditor(k: EditorKontext): void {
       g.append(nr);
       svg.append(g);
     }
-    const w = ausgewaehlt !== null ? wege.je.get(ausgewaehlt) : undefined;
+    const w = ausgewaehlterPlatz ? wege.flaechenPlaetze.get(ausgewaehlterPlatz) : ausgewaehlt !== null ? wege.je.get(ausgewaehlt) : undefined;
     if (w) {
       svg.append(NS("polyline", { points: w.punkte.map((p) => p.join(",")).join(" "), fill: "none", stroke: Z.weg, "stroke-width": 3, "stroke-dasharray": "6 3", "vector-effect": "non-scaling-stroke", "data-testid": "weg-linie" }));
       const [sx, sy] = w.punkte[0];
@@ -443,6 +589,12 @@ export function oeffneEditor(k: EditorKontext): void {
     }
     const getroffen = hof.bauteile.find((b) => roh[0] >= b.x && roh[0] <= b.x + b.b && roh[1] >= b.y && roh[1] <= b.y + b.t);
     ausgewaehlt = getroffen?.id ?? null;
+    // Klick auf einen Platz einer Stellplatzfläche zeigt Weg und Zeit (Konzept)
+    ausgewaehlterPlatz = null;
+    for (const fl of analyse.flaechen.values()) {
+      const pl = fl.muster.plaetze.find((q) => roh[0] >= q.x && roh[0] <= q.x + q.b && roh[1] >= q.y && roh[1] <= q.y + q.t);
+      if (pl && fl.angeschlossen[pl.gasse]) ausgewaehlterPlatz = `${fl.id}:${pl.nr}`;
+    }
     zeichne();
   });
 

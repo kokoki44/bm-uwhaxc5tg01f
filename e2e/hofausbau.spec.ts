@@ -1,0 +1,105 @@
+import { expect, test, type Page } from "@playwright/test";
+import { spielMitHofUndBus } from "./hilfen";
+
+// Oberflächentest Etappe 3d: Bauteil-Verbund und Stellplatzfläche im Betriebshof-Editor. Bauen per Eingabefeldern und
+// Auswahllisten (ohne Maus), Klick auf einen Platz zeigt Weg und Zeit, "nicht verschmolzen", Umsetzen auf die Fläche,
+// Teilabriss gesperrt.
+
+/** Baut per Eingabefeldern (nur Tastatur). */
+async function baue(page: Page, typ: string, r: { x: number; y: number; b: number; t: number }) {
+  await page.getByTestId(`werkzeug-${typ}`).check();
+  for (const [id, v] of [["e-x", r.x], ["e-y", r.y], ["e-b", r.b], ["e-t", r.t]] as const) await page.getByTestId(id).fill(String(v));
+  await page.getByTestId("e-t").press("Enter");
+}
+
+/** Bildschirmpunkt eines Hofpunkts (m) in der Draufsicht. */
+async function hofPunkt(page: Page, x: number, y: number) {
+  return page.getByTestId("editor-flaeche").evaluate((svg, [px, py]) => {
+    const m = (svg as SVGSVGElement).getScreenCTM()!;
+    const p = new DOMPoint(px, py).matrixTransform(m);
+    return { x: p.x, y: p.y };
+  }, [x, y] as const);
+}
+
+test("Hofausbau: Stellplatzfläche, Weg zu einem Platz, Verbund, nicht verschmolzen, Umsetzen, Teilabriss", async ({ page }, info) => {
+  test.setTimeout(240000);
+  const fehler: string[] = [];
+  page.on("pageerror", (e) => fehler.push(String(e)));
+  await spielMitHofUndBus(page, "Hofausbau Test");
+
+  await page.getByTestId("menu-betriebshof").click();
+  await expect(page.getByTestId("editor")).toBeVisible();
+  // Grundstück nach Süden um 60 m erweitern (50 × 100 m)
+  await page.getByTestId("zukauf-seite").selectOption("s");
+  await page.getByTestId("zukauf-meter").fill("60");
+  await page.getByTestId("zukauf-kaufen").click();
+  await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 100");
+  // Zubringer am Ostrand vom Querweg (y 16 bis 23) nach Süden
+  await baue(page, "fahrweg", { x: 46, y: 23, b: 4, t: 77 });
+
+  // Stellplatzfläche 40 × 40 m: Platzgröße "längster Bus im Fuhrpark", Busse senkrecht zur langen Seite; Zahl der Plätze sofort
+  await page.getByTestId("werkzeug-stellflaeche").check();
+  await expect(page.getByTestId("flaeche-einstellung")).toBeVisible();
+  await expect(page.getByTestId("flaeche-platzgroesse").locator("option").first()).toContainText("Längster Bus im Fuhrpark");
+  await page.getByTestId("flaeche-aufstellung").selectOption("senkrecht");
+  for (const [id, v] of [["e-x", 6], ["e-y", 45], ["e-b", 40], ["e-t", 40]] as const) await page.getByTestId(id).fill(String(v));
+  // Tiefe 40 m: eine Doppelreihe (2 × 13,7 + 3,5 m), je Reihe ⌊40 / 3,45⌋ = 11 Plätze
+  await expect(page.getByTestId("editor-baukosten")).toContainText("Plätze: 22, Fahrgassen: 1.");
+  await page.getByTestId("e-t").press("Enter");
+  await expect(page.getByTestId("editor-meldung")).toContainText("Stellplatzfläche");
+  await expect(page.getByTestId("editor-gueltig")).toHaveText("✔ Layout gültig");
+  await expect(page.getByTestId("sum-abstellplaetze")).toContainText("26 (4 Stellplätze, 0 Hallenplätze, 22 auf Stellplatzflächen)");
+  await expect(page.getByTestId("flaeche-muster")).toHaveCount(1);
+
+  // Klick auf einen Platz zeigt Weg und Zeit (Platz 12: zweite Reihe, westlich)
+  await page.getByTestId("werkzeug-auswahl").check();
+  const p = await hofPunkt(page, 7.5, 70);
+  await page.mouse.click(p.x, p.y);
+  await expect(page.getByTestId("auswahl-platz-weg")).toContainText("Platz 12: Weg vom Tor");
+  await expect(page.getByTestId("weg-linie")).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath("flaeche-platz-weg.png") });
+  // ohne Maus: Platz über die Auswahlliste
+  await page.getByTestId("auswahl-platz").selectOption({ label: "Platz 5" });
+  await expect(page.getByTestId("auswahl-platz-weg")).toContainText("Platz 5: Weg vom Tor");
+
+  // Werkstatt-Anbau 3 × 15 m an die bestehende Werkstatt (5 × 15 m): ein Verbund aus 2 Teilen
+  await baue(page, "werkstatt", { x: 9, y: 23, b: 3, t: 15 });
+  await expect(page.getByTestId("editor-liste")).toContainText("Werkstatt, Verbund aus 2 Teilen: 1 Arbeitsplätze");
+  await expect(page.getByTestId("verbund-umriss")).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath("verbund.png") });
+
+  // Zweite Fläche mit anderer Aufstellung direkt südlich: nicht verschmolzen, Hinweis mit Grund
+  await page.getByTestId("werkzeug-stellflaeche").check();
+  await page.getByTestId("flaeche-aufstellung").selectOption("laengs");
+  for (const [id, v] of [["e-x", 6], ["e-y", 85], ["e-b", 40], ["e-t", 15]] as const) await page.getByTestId(id).fill(String(v));
+  await page.getByTestId("e-t").press("Enter");
+  await expect(page.getByTestId("editor-hinweise")).toContainText("Nicht verschmolzen: Platzgröße oder Aufstellung sind verschieden.");
+  await page.screenshot({ path: info.outputPath("nicht-verschmolzen.png") });
+  // wieder abreißen (Auswahl über die Liste)
+  await page.getByTestId("werkzeug-auswahl").check();
+  await page.getByTestId("editor-liste").locator("button").last().click();
+  await page.getByTestId("auswahl-abreissen").click();
+  await expect(page.getByTestId("editor-hinweise")).toHaveCount(0);
+  await page.getByTestId("editor-schliessen").click();
+
+  // Bus auf die Fläche umsetzen (Fahrzeugfenster, Auswahlliste)
+  await page.getByTestId("menu-fahrzeuge").click();
+  const fz = page.getByTestId("fenster-fahrzeuge");
+  await fz.getByTestId("fahrzeug-1").click();
+  const wert = await fz.getByTestId("fahrzeug-umsetzen").locator("option", { hasText: "Stellplatzfläche" }).first().getAttribute("value");
+  await fz.getByTestId("fahrzeug-umsetzen").selectOption(wert!);
+  await expect(fz).toContainText("Stellplatzfläche Nr.");
+  await fz.getByTestId("fenster-schliessen").click();
+
+  // Teilabriss: Fläche mit Bus gesperrt; Hauptteil der Werkstatt gesperrt (Anbau bliebe unter dem Mindestmaß)
+  await page.getByTestId("menu-betriebshof").click();
+  await expect(page.getByTestId("bus-im-hof")).toHaveCount(1);
+  await page.getByTestId("editor-liste").locator("button", { hasText: "Stellplatzfläche" }).first().click();
+  await page.getByTestId("auswahl-abreissen").click();
+  await expect(page.getByTestId("editor-meldung")).toContainText("lässt sich nicht abreißen: Ein Bus hätte danach keinen gültigen Platz mehr");
+  await page.getByTestId("editor-liste").locator("button", { hasText: "Werkstatt" }).first().click();
+  await page.getByTestId("auswahl-abreissen").click();
+  await expect(page.getByTestId("editor-meldung")).toContainText("Ein verbleibendes Teil wäre kleiner als das Mindestmaß");
+  await page.screenshot({ path: info.outputPath("teilabriss.png") });
+  expect(fehler).toEqual([]);
+});
