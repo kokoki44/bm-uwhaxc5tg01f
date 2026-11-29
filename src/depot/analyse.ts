@@ -161,15 +161,39 @@ const gleicheFlaeche = (a: Bauteil, b: Bauteil) =>
   (a.typ !== "stellflaeche" || (a.platzKurzM === b.platzKurzM && a.platzLangM === b.platzLangM && a.aufstellung === b.aufstellung));
 
 /**
- * Bilden Stellplatzflächen einen Verbund? Nur wenn die Teile zusammen genau ein Rechteck bilden (A3d-9a) und das Muster
- * über das ganze Rechteck mindestens so viele Plätze hat wie die Teile einzeln (A3d-3: die Kapazität sinkt nie).
+ * Fahrfläche je Gasse, an der die Gasse angeschlossen ist (A3d-10): an einem ihrer Enden über die ganze Gassenbreite ein
+ * erreichbares Tor oder ein Fahrweg; sonst null.
  */
-function flaechenGruppeOk(g: Bauteil[], cfg: BetriebshofConfig): boolean {
+function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bauteil[]): (number | null)[] {
+  return muster.gassen.map((g) => {
+    const enden: Seite[] = g.b >= g.t ? ["w", "o"] : ["n", "s"];
+    const breite = g.b >= g.t ? g.t : g.b;
+    const d = fahrErreichbar.find((x) => {
+      const k = kontakt(g, x);
+      return !!k && enden.includes(k.seite) && k.bis - k.von >= breite - 1e-6;
+    });
+    return d ? d.id : null;
+  });
+}
+
+/** Plätze im Muster und davon erreichbare Plätze (an einer angeschlossenen Gasse). */
+function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): { alle: number; erreichbar: number } {
+  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
+  const an = gassenAnschluss(m, fahrErreichbar);
+  return { alle: m.plaetze.length, erreichbar: m.plaetze.filter((pl) => an[pl.gasse] !== null).length };
+}
+
+/**
+ * Bilden Stellplatzflächen einen Verbund? Nur wenn die Teile zusammen genau ein Rechteck bilden (A3d-9a) und das Muster
+ * über das ganze Rechteck mindestens so viele Plätze hat wie die Teile einzeln, gezählt sowohl alle Plätze als auch die
+ * erreichbaren (A3d-3: die Kapazität sinkt nie; Regression Prüfung 3d, B1).
+ */
+function flaechenGruppeOk(g: Bauteil[], fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): boolean {
   if (g[0].typ !== "stellflaeche") return true;
   if (!bildenRechteck(g)) return false;
-  const ganz = stellflaechenMuster(umriss(g), g[0].platzKurzM!, g[0].platzLangM!, g[0].aufstellung!, cfg.stellflaeche.gassenbreiteM).plaetze.length;
-  const einzeln = g.reduce((n, b) => n + stellflaechenMuster(b, b.platzKurzM!, b.platzLangM!, b.aufstellung!, cfg.stellflaeche.gassenbreiteM).plaetze.length, 0);
-  return ganz >= einzeln;
+  const ganz = flaechenPlaetze(umriss(g), g[0], fahrErreichbar, cfg);
+  const einzeln = g.map((b) => flaechenPlaetze(b, b, fahrErreichbar, cfg));
+  return ganz.alle >= einzeln.reduce((n, x) => n + x.alle, 0) && ganz.erreichbar >= einzeln.reduce((n, x) => n + x.erreichbar, 0);
 }
 
 /** Wie viele volle Felder a × b passen in das Rechteck (beide Ausrichtungen geprüft)? */
@@ -559,7 +583,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
 
   const verbunden = new Set<number>(erreichbar);
   const klein = kleinsterBus(ctx.busse);
-  const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche, (g) => flaechenGruppeOk(g, cfg));
+  const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche, (g) => flaechenGruppeOk(g, fahrErreichbar, cfg));
   for (const b of alle) {
     const zug = zugang.get(b.id) ?? [];
     if (BUSPLATZ.includes(b.typ)) {
@@ -601,15 +625,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const rechteck = umriss(teile);
     const e = teile[0];
     const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
-    const anschlussAn = muster.gassen.map((g) => {
-      const enden: Seite[] = g.b >= g.t ? ["w", "o"] : ["n", "s"];
-      const breite = g.b >= g.t ? g.t : g.b;
-      const d = fahrErreichbar.find((x) => {
-        const k = kontakt(g, x);
-        return !!k && enden.includes(k.seite) && k.bis - k.von >= breite - 1e-6;
-      });
-      return d ? d.id : null;
-    });
+    const anschlussAn = gassenAnschluss(muster, fahrErreichbar);
     const angeschlossen = anschlussAn.map((x) => x !== null);
     const erreichbar = muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length;
     flaechen.set(v.id, { id: v.id, rechteck, muster, angeschlossen, anschlussAn, erreichbar });
@@ -729,10 +745,11 @@ export function fuhrparkGrenze(hof: Betriebshof, a: HofAnalyse, bus: BusMass, cf
  * Die Plätze der Busse prüft `abrissErlaubt` (A3-22, A3d-13).
  */
 export function teilabrissLaesstMindestmass(hof: Betriebshof, bauteilId: number, ctx: HofKontext): boolean {
-  const vorher = bildeVerbuende(hof.bauteile, ctx.cfg).von.get(bauteilId);
+  // Dieselben Verbünde wie in der Analyse (mit den Bedingungen der Stellplatzfläche; Regression Prüfung 3d, V3)
+  const vorher = analysiereHof(hof, ctx).verbundVon.get(bauteilId);
   if (!vorher || vorher.teile.length < 2) return true;
   const probe = hof.bauteile.filter((b) => b.id !== bauteilId);
-  const nachher = bildeVerbuende(probe, ctx.cfg).von;
+  const nachher = analysiereHof({ ...hof, bauteile: probe }, ctx).verbundVon;
   // Jedes verbleibende Teil des bisherigen Verbunds liegt danach in einem Verbund, der das Mindestmaß enthält
   return vorher.teile
     .filter((id) => id !== bauteilId)

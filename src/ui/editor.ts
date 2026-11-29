@@ -1,14 +1,14 @@
 import { config } from "../config";
 import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
 import {
-  abreissen, BAUTEIL_TYPEN, bauen, baukostenEur, groessterJeBauart, mindestmass, passtBus, setzeLadeleistung, zukaufen, zukaufHoechstM, zukaufKostenEur,
+  abreissen, BAUTEIL_TYPEN, baukostenEur, groessterJeBauart, mindestmass, passtBus, setzeLadeleistung, zukaufen, zukaufHoechstM, zukaufKostenEur,
   type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext,
 } from "../depot/hof";
 import { kontakt, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { abrissErlaubt, aendereFlaeche, anbauVerschiebtBelegte, umzuegeBeimAbriss, type Belegung, type PlatzRef } from "../fleet/plaetze";
-import { stellflaechenMuster, type Aufstellung } from "../depot/stellflaeche";
-import { platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
+import { abrissErlaubt, aendereFlaeche, baueMitBelegung, umzuegeBeimAbriss, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { stellflaechenMuster, ungenutztM2, type Aufstellung } from "../depot/stellflaeche";
+import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
 import { torAnbindung } from "../world/standorte";
@@ -189,10 +189,9 @@ export function oeffneEditor(k: EditorKontext): void {
       const p = platzbedarf(m, cfg);
       return { platzKurzM: p.kurz, platzLangM: p.lang };
     };
-    const flotte = k.busse?.() ?? [];
-    if (flotte.length) {
-      const laengster = flotte.reduce((a, b) => (b.laengeM > a.laengeM ? b : a));
-      out.push({ wert: "fuhrpark", text: t("editor.flaeche.fuhrpark", { l: zahl(laengster.laengeM), b: zahl(laengster.breiteM) }), wahl: mass({ laengeM: laengster.laengeM, breiteM: Math.max(...flotte.map((x) => x.breiteM)) }) });
+    const laengster = laengsterBus(k.busse?.() ?? []);
+    if (laengster) {
+      out.push({ wert: "fuhrpark", text: t("editor.flaeche.fuhrpark", { l: zahl(laengster.laengeM), b: zahl(laengster.breiteM) }), wahl: mass(laengster) });
     } else {
       const sb = cfg.stellflaeche.standardBus;
       out.push({ wert: "standard", text: t("editor.flaeche.standard", { l: zahl(sb.laengeM), b: zahl(sb.breiteM) }), wahl: mass(sb) });
@@ -230,6 +229,9 @@ export function oeffneEditor(k: EditorKontext): void {
       const w = flaechenWahl();
       const m = stellflaechenMuster({ x: 0, y: 0, b: Number(eb.value) || 0, t: Number(et.value) || 0 }, w.platzKurzM, w.platzLangM, w.aufstellung, cfg.stellflaeche.gassenbreiteM);
       bauKosten.textContent += " " + t("editor.flaeche.vorschau", { n: m.plaetze.length, gassen: m.gassen.length });
+      // Ungenutzte Restfläche sofort sichtbar (Vorbereitung 3d, Punkt 11; Regression Prüfung 3d, B5)
+      const rest = ungenutztM2(m.ungenutzt);
+      if (rest > 0) bauKosten.textContent += " " + t("editor.flaeche.ungenutzt", { m: zahl(rest) });
     }
   }
 
@@ -241,15 +243,14 @@ export function oeffneEditor(k: EditorKontext): void {
 
   function versucheBau(r: { x: number; y: number; b: number; t: number }) {
     if (werkzeug === "auswahl") return;
-    const e = bauen(hof, k.spiel, werkzeug, r, k.ctx, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
+    // Anbau: eigenständig, wenn er belegte Plätze verschieben würde (A3d-17); unter dem Mindestmaß nur, wenn er verschmilzt (A3d-19)
+    const e = baueMitBelegung(hof, k.spiel, werkzeug, r, k.belegung?.() ?? [], k.ctx, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
     if (!e.ok) {
       const m = mindestmass(werkzeug, k.ctx);
       melde(t(`editor.baufehler.${e.fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang) }));
       return;
     }
-    // Würde der Anbau belegte Plätze verschieben, bleibt das neue Teil eigenständig (A3d-17)
-    if (anbauVerschiebtBelegte(hof, e.bauteil.id, k.belegung?.() ?? [], k.ctx)) {
-      e.bauteil.eigenstaendig = true;
+    if (e.eigenstaendig) {
       melde(`${t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) })} ${t("editor.nichtVerschmolzen.belegt")}`, true);
     } else melde(t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), true);
     ausgewaehlt = e.bauteil.id;
@@ -392,6 +393,8 @@ export function oeffneEditor(k: EditorKontext): void {
     const fl = analyse.flaechen.get(verbundId);
     if (!fl) return [];
     const out: Node[] = [h("p", { "data-testid": "auswahl-flaeche", text: t("editor.flaeche.erreichbar", { n: fl.erreichbar, gesamt: fl.muster.plaetze.length }) })];
+    const rest = ungenutztM2(fl.muster.ungenutzt);
+    if (rest > 0) out.push(h("p", { class: "hilfe", "data-testid": "auswahl-flaeche-rest", text: t("editor.flaeche.restHinweis", { m: zahl(rest) }) }));
     const wahl = h("select", { id: "e-platz", "data-testid": "auswahl-platz" },
       h("option", { value: "", text: t("editor.flaeche.platzWaehlen") }),
       ...fl.muster.plaetze.filter((pl) => fl.angeschlossen[pl.gasse]).map((pl) => h("option", { value: `${verbundId}:${pl.nr}`, selected: ausgewaehlterPlatz === `${verbundId}:${pl.nr}`, text: t("editor.flaeche.platz", { nr: pl.nr }) })));

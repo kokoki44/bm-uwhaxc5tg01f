@@ -298,6 +298,8 @@
   "editor.flaeche.standard": "Standard ({l} × {b} m)",
   "editor.flaeche.bauart": "Größter Bus {bauart} ({l} × {b} m)",
   "editor.flaeche.vorschau": "Plätze: {n}, Fahrgassen: {gassen}.",
+  "editor.flaeche.ungenutzt": "Ungenutzte Restfläche: {m} m².",
+  "editor.flaeche.restHinweis": "Hinweis: {m} m² dieser Fläche bleiben ungenutzt, dort passt kein Platz mehr.",
   "editor.flaeche.erreichbar": "{n} von {gesamt} Plätzen erreichbar.",
   "editor.flaeche.platzWaehlen": "Platz wählen",
   "editor.flaeche.platzLabel": "Platz",
@@ -310,6 +312,7 @@
   "editor.nichtVerschmolzen.form": "Nicht verschmolzen: Die Flächen bilden zusammen kein Rechteck oder hätten zusammen weniger Plätze.",
   "editor.nichtVerschmolzen.einstellungen": "Nicht verschmolzen: Platzgröße oder Aufstellung sind verschieden.",
   "platz.flaeche": "Stellplatzfläche Nr. {flaeche}, Platz {nr}",
+  "platz.nrUnbekannt": "?",
 
   "markt.titel": "Fahrzeugmarkt",
   "markt.reiter.neu": "Neukauf",

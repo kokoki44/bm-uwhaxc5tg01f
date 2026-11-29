@@ -19,7 +19,7 @@ type Reiter = "neu" | "gebraucht";
 /** Text zu einem Platz im Hof. */
 /** Text zu einem Platz; auf einer Stellplatzfläche mit der Platznummer aus der Analyse des Hofs (A3d-11). */
 export function platzText(p: PlatzRef, a?: HofAnalyse | null): string {
-  if (p.art === "flaeche") return t("platz.flaeche", { flaeche: p.id, nr: (a && platzNummer(a, p)) ?? "?" });
+  if (p.art === "flaeche") return t("platz.flaeche", { flaeche: p.id, nr: (a && platzNummer(a, p)) ?? t("platz.nrUnbekannt") });
   return t(p.art === "halle" ? "platz.halle" : "platz.stellplatz", { nr: p.id });
 }
 

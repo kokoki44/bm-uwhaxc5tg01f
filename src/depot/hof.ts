@@ -112,6 +112,15 @@ export function groessterJeBauart(busse: BusMass[]): Record<string, BusMass> {
   return out;
 }
 
+/**
+ * Längster Bus des Fuhrparks, bei gleicher Länge der breiteste (Platzgröße "längster Bus im Fuhrpark", A3d-7). Die
+ * Platzgröße folgt den Maßen dieses einen Busses (Regression Prüfung 3d, B7).
+ */
+export function laengsterBus<T extends { laengeM: number; breiteM: number }>(busse: readonly T[]): T | null {
+  if (!busse.length) return null;
+  return busse.reduce((a, b) => (b.laengeM > a.laengeM || (b.laengeM === a.laengeM && b.breiteM > a.breiteM) ? b : a));
+}
+
 /** Platzbedarf eines Busses auf einem Stell- oder Ladeplatz: Länge plus Rangierraum, Breite plus Seitenabstand. */
 export const platzbedarf = (bus: BusMass, cfg: BetriebshofConfig): { kurz: number; lang: number } => ({
   kurz: bus.breiteM + cfg.seitenabstandM,
@@ -146,13 +155,18 @@ export type BauFehler = "ungueltigeMasse" | "zuKlein" | "ausserhalb" | "ueberlap
 export function pruefeLage(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, ohneId?: number): BauFehler | null {
   // Ganze Meter: die kleinste Rastergröße ist 1 m
   if (![r.x, r.y, r.b, r.t].every(Number.isInteger) || r.b <= 0 || r.t <= 0) return "ungueltigeMasse";
-  const min = mindestmass(typ, ctx);
-  const [kurz, lang] = kurzLang(r);
   // Ein Anbau an ein Teil gleichen Typs darf kleiner als das Mindestmaß sein (A3d-19); der Verbund prüft das Mindestmaß
-  if ((kurz < min.kurz - 1e-9 || lang < min.lang - 1e-9) && !istAnbau(hof, typ, r, ctx, ohneId)) return "zuKlein";
+  if (unterMindestmass(typ, r, ctx) && !istAnbau(hof, typ, r, ctx, ohneId)) return "zuKlein";
   if (!enthaelt(hof.grundstueck.flaeche, r)) return "ausserhalb";
   if (hof.bauteile.some((b) => b.id !== ohneId && ueberlappt(b, r))) return "ueberlappung";
   return null;
+}
+
+/** Ist das Rechteck kleiner als das Mindestmaß seines Typs? */
+export function unterMindestmass(typ: BauteilTyp, r: Rechteck, ctx: HofKontext): boolean {
+  const min = mindestmass(typ, ctx);
+  const [kurz, lang] = kurzLang(r);
+  return kurz < min.kurz - 1e-9 || lang < min.lang - 1e-9;
 }
 
 /** Schließt das Rechteck mit mindestens `verbundKontaktMinM` Kante an ein bestehendes Teil gleichen Typs an, das verschmilzt? */

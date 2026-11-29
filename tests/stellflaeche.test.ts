@@ -223,6 +223,8 @@ describe("Platzzuweisung, Umsetzen, Abriss, Änderung (A3d-11 bis A3d-13, A3d-17
     const h = hof(), k = kasse();
     baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
     baue(h, k, "fahrweg", { x: 4, y: 40, b: 196, t: 7 });
+    // Fahrweg im Westen: verschmolzen sind die Gassen in x angeschlossen (sonst verschmölze die Fläche nach B1 nicht)
+    baue(h, k, "fahrweg", { x: 16, y: 0, b: 4, t: 40 });
     const a = baue(h, k, "stellflaeche", { x: 20, y: 0, b: 30, t: 40 }, SOLO_PLATZ);
     // Teil a allein: eine Reihe, Tiefe in x; zweiter Platz bei (20, 3,45)
     const belegt = [bus(1, 20, 3.45, a.id)];

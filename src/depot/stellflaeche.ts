@@ -65,3 +65,8 @@ export function stellflaechenMuster(r: Rechteck, platzKurzM: number, platzLangM:
   plaetze.sort((p, q) => p.y - q.y || p.x - q.x);
   return { plaetze: plaetze.map((p, i) => ({ ...p, nr: i + 1 })), gassen: gassenR, ungenutzt };
 }
+
+/** Ungenutzte Restfläche eines Musters in m², auf 1 m² gerundet (Hinweis im Editor, Vorbereitung 3d Punkt 11). */
+export function ungenutztM2(rest: readonly { b: number; t: number }[]): number {
+  return Math.round(rest.reduce((s, r) => s + r.b * r.t, 0));
+}

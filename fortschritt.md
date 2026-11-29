@@ -206,6 +206,35 @@ Unabhängige Prüfung (Subagent, 26.11.2026): kein Fehler, der ein Kriterium gan
 
 Von Koko am 28.11.2026 bestätigt: Abnahmekriterien 1 bis 15 (Kriterium 12 mit Kokos Änderung: Stellplatzflächen verschmelzen nur zu genau einem Rechteck), Annahmen A3d-1 bis A3d-18. Bau in zehn Schritten mit je einem Commit: Annahmen und Konfiguration; Verbund mit Lager und Räumen; Werkstatt und Tankstelle; Halle; Stellplatzfläche mit Speichern; Anbindung und Wege; Platzzuweisung und Abriss; Editor; Nachtrag Haltestellensuche; Rauchtest und Browsertest.
 
+Gebaut (Commits 3ad74e1 bis 91ec1bc):
+
+1. Annahmen A3d-1 bis A3d-18 und Konfiguration (`betriebshof.verbundKontaktMinM`, `verbundTypen`, `stellflaeche`, Bauteil `stellflaeche`).
+2. Verbund-Erkennung bei der Analyse (Kante ab 1 m, Ecke zählt nicht), Grundregel "größerer Wert aus Verbund und Summe der Teile", Lager und Räume.
+3. Werkstatt und Tankstelle im Verbund (Felder auf dem 1-m-Raster), Mindestmaß im Verbund. Von Koko entschieden: A3d-19, ein Anbau darf kleiner als das Mindestmaß sein.
+4. Halle im Verbund (Streifen über alle Zufahrtskanten), Busse im Hallen-Verbund (A3d-18) mit Umzug beim Teilabriss.
+5. Stellplatzfläche: Muster ab der Nordwestecke, Kosten 120 €/m², Spielstand Version 4, Betriebshof Version 2, Migration alter Stände.
+6. Anbindung der Fahrgassen, Gassen im Wegenetz, Weg und Fahrzeit zu jedem Platz, Pauschalwerte.
+7. Platzzuweisung (kleinster passender Platz), Platznummern, Umsetzen, Teilabriss, Änderung von Platzgröße und Aufstellung, A3d-17.
+8. Editor: Werkzeug Stellplatzfläche mit Platzgröße und Aufstellung, Vorschau der Plätze, Verbund-Umriss, Teileliste nach Verbund, Hinweis "nicht verschmolzen", Klick auf einen Platz zeigt den Weg, alles per Tastatur bedienbar.
+9. Nachtrag Haltestellensuche: "weiter Richtung" ohne Ortsteil, solange der Name eindeutig ist (Nachtrag bei A3c-26). Nach Kokos Entscheidung erwartet `e2e/linien.spec.ts` den neuen Text.
+10. Rauchtest mit dem Schritt "Stellplatzfläche bauen", Browsertest `e2e/hofausbau.spec.ts` mit Screenshots.
+
+Tests: `tests/verbund.test.ts`, `tests/stellflaeche.test.ts`, `tests/spielstand.test.ts` (Version 4, Migration von 3c-1), Regressionstest in `tests/linien-norderstedt.test.ts`, Rauchtest, `e2e/hofausbau.spec.ts`. Der Versionstest prüft nach Kokos Entscheidung die aktuelle Speicherversion.
+
+Unabhängige Prüfung (Subagent, nur lesend, Bereich 7c3b802 bis 91ec1bc). Behoben, je mit Regressionstest in `tests/pruefung3d.test.ts`:
+
+- B1: Stellplatzflächen verschmelzen nur, wenn der Verbund mindestens so viele Plätze und mindestens so viele erreichbare Plätze hat wie die Teile einzeln (vorher nur alle Plätze; eine verschobene Gasse konnte ihren Anschluss verlieren).
+- B2: Die Sperre nach A3d-17 greift bei jeder Änderung der Verbünde, auch wenn ein Anbau eine verschmolzene Fläche zerlegen würde.
+- B3: Teilabriss einer verschmolzenen Fläche: Der Bezug eines Busses wechselt auf ein verbleibendes Teil, wenn es den Platz an derselben Stelle gibt.
+- B4: Ein Anbau unter dem Mindestmaß wird nur gebaut, wenn er tatsächlich verschmilzt (auch nicht, wenn er wegen A3d-17 eigenständig bliebe).
+- B5: Ungenutzte Restfläche in der Vorschau und als Hinweis in der Auswahl.
+- B6: Test mit dem Beispielhof.
+- B7: Platzgröße "längster Bus im Fuhrpark" nimmt die Maße dieses Busses (vorher die größte Breite aller Busse).
+- B8: Text für eine unbekannte Platznummer in `de.json`.
+- V3: Die Prüfung des Mindestmaßes beim Teilabriss sieht dieselben Verbünde wie die Analyse.
+
+Im Test "A3d-17" aus Schritt 7 kam ein Fahrweg im Westen dazu, weil der Aufbau nach B1 sonst nicht verschmilzt; die Erwartungen sind unverändert. Fragen an Koko: Nummerierung bei "längs" (V1), ob "eigenständig" dauerhaft bleibt (V4), Zeichnung der Busse in einer L-Halle (V5).
+
 ## Merkposten für spätere Etappen
 
 - Krankheit, Urlaub und Reservefahrer (Ausfälle): Etappe 5 (Kokos Entscheidung zu F11 vom 26.11.2026).
@@ -214,4 +243,3 @@ Von Koko am 28.11.2026 bestätigt: Abnahmekriterien 1 bis 15 (Kriterium 12 mit K
 - Hof-Vorlagen und Planungsassistent: weiter Vorschlag, nicht Teil von 3d.
 - Etappe 3c-2: Ziehen mit der Maus auf der Fahrer-Zeitleiste (Frage 6 aus 3c-1).
 - Etappe 6: Wendezeit als planmäßige Pause nach TV-N SH Anlage 3 § 4 Abs. 2 erneut ansehen (betrifft Linien mit Haltestellenabstand über 3 km, Frage 3 aus 3c-1).
-- Nachtrag mit der nächsten Etappe (wenn klein): Haltestellensuche unterscheidet gleich wirkende Richtungen besser, zum Beispiel "weiter Richtung Am Böhmerwald" statt "weiter Richtung Glashütte, Am Böhmerwald" (Ortsteil weglassen, solange der Name eindeutig bleibt); Vorschlag im Bericht zur Vorbereitung von 3d.

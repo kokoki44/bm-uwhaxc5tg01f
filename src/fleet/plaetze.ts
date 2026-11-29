@@ -1,6 +1,10 @@
 import type { BetriebshofConfig } from "../config";
 import { analysiereHof, hallenPlaetzeImVerbund, type HofAnalyse } from "../depot/analyse";
-import { passtBus, platzbedarf, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext } from "../depot/hof";
+import {
+  bauen, passtBus, platzbedarf, unterMindestmass, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
+  type HofKontext, type Kasse,
+} from "../depot/hof";
+import type { Rechteck } from "../depot/rechteck";
 import { SEITEN, seitenTiefe } from "../depot/rechteck";
 
 /**
@@ -108,15 +112,34 @@ export function platzNummer(a: HofAnalyse, p: PlatzRef): number | null {
 }
 
 /**
- * Würde ein angebautes Teil, das verschmilzt, belegte Plätze verschieben (A3d-17)? Dann bleibt es eigenständig. Prüft
- * mit dem Hof samt neuem Teil, ob jeder Bus seinen Platz behält.
+ * Würde ein angebautes Teil belegte Plätze verschieben (A3d-17)? Dann bleibt es eigenständig. Prüft mit dem Hof samt
+ * neuem Teil, ob jeder Bus seinen Platz behält. Das gilt für jede Änderung der Verbünde, auch wenn das neue Teil eine
+ * verschmolzene Fläche zerlegt (Regression Prüfung 3d, B2).
  */
 export function anbauVerschiebtBelegte(hof: Betriebshof, neuId: number, belegung: Belegung[], ctx: HofKontext): boolean {
   if (!belegung.length) return false;
-  const a = analysiereHof(hof, ctx);
-  const v = a.verbundVon.get(neuId);
-  if (!v || v.teile.length < 2) return false;
-  return !alleBusseHabenPlatz(hof, a, belegung, ctx.cfg);
+  const neu = hof.bauteile.find((b) => b.id === neuId);
+  if (!neu || !ctx.cfg.verbundTypen.includes(neu.typ)) return false;
+  return !alleBusseHabenPlatz(hof, analysiereHof(hof, ctx), belegung, ctx.cfg);
+}
+
+/**
+ * Bauen im Editor mit den Regeln für Anbauten: Würde das neue Teil belegte Plätze verschieben, bleibt es eigenständig
+ * (A3d-17). Ein Teil unter dem Mindestmaß wird nur gebaut, wenn es tatsächlich mit einem Nachbarn verschmilzt (A3d-19;
+ * Regression Prüfung 3d, B4). Geprüft wird an einer Kopie des Hofs; erst dann wird gebaut und abgebucht.
+ */
+export function baueMitBelegung(
+  hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechteck, belegung: Belegung[], ctx: HofKontext, flaeche?: FlaechenWahl,
+): BauErgebnis & { eigenstaendig?: boolean } {
+  const probe = structuredClone(hof);
+  const p = bauen(probe, { kontostandEur: kasse.kontostandEur }, typ, r, ctx, flaeche);
+  if (!p.ok) return p;
+  const eigenstaendig = anbauVerschiebtBelegte(probe, p.bauteil.id, belegung, ctx);
+  if (eigenstaendig) p.bauteil.eigenstaendig = true;
+  if (unterMindestmass(typ, r, ctx) && (analysiereHof(probe, ctx).verbundVon.get(p.bauteil.id)?.teile.length ?? 0) < 2) return { ok: false, fehler: "zuKlein" };
+  const e = bauen(hof, kasse, typ, r, ctx, flaeche);
+  if (e.ok && eigenstaendig) e.bauteil.eigenstaendig = true;
+  return e.ok ? { ...e, eigenstaendig } : e;
 }
 
 /**
@@ -147,27 +170,37 @@ export function alleBusseHabenPlatz(hof: Betriebshof, a: HofAnalyse, belegung: B
 }
 
 /**
- * Umzüge beim Abriss eines Hallenteils (A3d-18): Ein Bus, dessen Teil abgerissen wird, wechselt in das verbleibende Teil
- * desselben bisherigen Verbunds mit der kleinsten Bauteil-Id, dessen Verbund nach dem Abriss für alle seine Busse
- * einschließlich dieses Busses reicht. Liefert die neuen Plätze je Bus, oder null, wenn ein Bus keinen Platz fände.
+ * Umzüge beim Abriss eines Teils.
+ * Halle (A3d-18): Ein Bus, dessen Teil abgerissen wird, wechselt in das verbleibende Teil desselben bisherigen Verbunds
+ * mit der kleinsten Bauteil-Id, dessen Verbund nach dem Abriss für alle seine Busse einschließlich dieses Busses reicht.
+ * Stellplatzfläche (A3d-11, A3d-13): Ein Bus auf dem bisherigen Verbund behält seine Lage; sein Bezug wechselt, wenn
+ * nötig, auf das verbleibende Teil mit der kleinsten Id, auf dessen Verbund es den Platz an derselben Stelle gibt
+ * (Regression Prüfung 3d, B3). Liefert die neuen Plätze je Bus, oder null, wenn ein Bus keinen Platz fände.
  */
 export function umzuegeBeimAbriss(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): Map<number, PlatzRef> | null {
   const umzug = new Map<number, PlatzRef>();
-  const betroffen = belegung.filter((b) => b.platz.art === "halle" && b.platz.id === bauteilId).sort((p, q) => p.busId - q.busId);
+  const vor = analysiereHof(hof, ctx);
+  const vorher = vor.verbundVon.get(bauteilId);
+  const betroffen = belegung
+    .filter((b) => (b.platz.art === "halle" && b.platz.id === bauteilId) || (b.platz.art === "flaeche" && !!vorher && vor.verbundVon.get(b.platz.id) === vorher))
+    .sort((p, q) => p.busId - q.busId);
   if (!betroffen.length) return umzug;
-  const vorher = analysiereHof(hof, ctx).verbundVon.get(bauteilId);
   const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.filter((x) => x.id !== bauteilId) };
   const a = analysiereHof(probe, ctx);
   const rest = (vorher?.teile ?? []).filter((id) => id !== bauteilId);
   const aktuell = belegung.map((b) => ({ ...b }));
   for (const b of betroffen) {
-    const ziel = rest.find((id) => {
-      const versuch = aktuell.map((x) => (x.busId === b.busId ? { ...x, platz: { art: "halle" as const, id } } : x));
-      return platzFrei(probe, a, versuch, b.mass, { art: "halle", id }, ctx.cfg, b.busId);
+    const alt = b.platz;
+    const ref = (id: number): PlatzRef => (alt.art === "flaeche" ? { art: "flaeche", id, x: alt.x, y: alt.y } : { art: "halle", id });
+    // Auf der Fläche bleibt ein gültiger Bezug, wie er ist
+    const kandidaten = alt.art === "flaeche" && alt.id !== bauteilId ? [alt.id, ...rest.filter((id) => id !== alt.id)] : rest;
+    const ziel = kandidaten.find((id) => {
+      const versuch = aktuell.map((x) => (x.busId === b.busId ? { ...x, platz: ref(id) } : x));
+      return platzFrei(probe, a, versuch, b.mass, ref(id), ctx.cfg, b.busId);
     });
     if (ziel === undefined) return null;
-    umzug.set(b.busId, { art: "halle", id: ziel });
-    aktuell.find((x) => x.busId === b.busId)!.platz = { art: "halle", id: ziel };
+    aktuell.find((x) => x.busId === b.busId)!.platz = ref(ziel);
+    if (ziel !== alt.id) umzug.set(b.busId, ref(ziel));
   }
   return umzug;
 }
