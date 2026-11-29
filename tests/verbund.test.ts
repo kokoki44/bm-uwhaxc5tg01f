@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
-import { analysiereHof, felderImVerbund, teilabrissLaesstMindestmass } from "../src/depot/analyse";
+import { analysiereHof, felderImVerbund, fuhrparkGrenze, teilabrissLaesstMindestmass } from "../src/depot/analyse";
+import { abrissErlaubt, freiePlaetze, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
 import { bauen, neuerHof, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext, type Kasse } from "../src/depot/hof";
 import type { Rechteck } from "../src/depot/rechteck";
 
@@ -187,5 +188,71 @@ describe("Mindestmaß im Verbund (A3d-19, Kokos Entscheidung vom 28.11.2026)", (
     const anbau = baue(h, k, "werkstatt", { x: 15, y: 27, b: 3, t: 15 });
     expect(teilabrissLaesstMindestmass(h, gross.id, ctx)).toBe(false);
     expect(teilabrissLaesstMindestmass(h, anbau.id, ctx)).toBe(true);
+  });
+});
+
+describe("Halle im Verbund (A3d-5, A3d-18)", () => {
+  /** Zwei Hallen 20 × 15 m nebeneinander südlich des Fahrwegs: 40 m Zufahrt im Norden. */
+  function zweiHallen() {
+    const { h, k } = grund();
+    const a = baue(h, k, "halle", { x: 10, y: 27, b: 20, t: 15 });
+    const b = baue(h, k, "halle", { x: 30, y: 27, b: 20, t: 15 });
+    return { h, k, a, b };
+  }
+
+  it("zwei Hallen 20 × 15 mit 40 m Zufahrt: 11 Solobus-Plätze statt 5 + 5 (Platz 3,45 × 13,5 m)", () => {
+    const { h, a, b } = zweiHallen();
+    const an = analysiereHof(h, ctx);
+    const solo = (id: number) => (an.kapazitaet.get(id) as { jeBauart: Record<string, number> }).jeBauart.Solo;
+    // einzeln: ⌊20 / 3,45⌋ = 5 je Halle; Verbund: ⌊40 / 3,45⌋ = 11
+    expect([solo(a.id), solo(b.id)]).toEqual([5, 5]);
+    expect((an.verbundKapazitaet.get(a.id) as { jeBauart: Record<string, number> }).jeBauart.Solo).toBe(11);
+    expect(fuhrparkGrenze(h, an, SOLO, cfg)).toBe(11);
+  });
+
+  it("L-Halle mit Zufahrt im Norden und Westen ergibt 10 Solobus-Plätze", () => {
+    const { h, k } = grund();
+    baue(h, k, "fahrweg", { x: 6, y: 27, b: 4, t: 35 }); // Fahrweg westlich der Hallen, an den Querweg angeschlossen
+    const a = baue(h, k, "halle", { x: 10, y: 27, b: 20, t: 15 });
+    baue(h, k, "halle", { x: 10, y: 42, b: 15, t: 20 });
+    const an = analysiereHof(h, ctx);
+    // West: Kante x = 10 von y 27 bis 62 = 35 m: ⌊35 / 3,45⌋ = 10 Streifen 13,5 m tief, alle im Verbund
+    // Nord: 5; Summe der Teile: 5 + 5 = 10; Ergebnis 10
+    expect((an.verbundKapazitaet.get(a.id) as { jeBauart: Record<string, number> }).jeBauart.Solo).toBe(10);
+    expect(fuhrparkGrenze(h, an, SOLO, cfg)).toBe(10);
+  });
+
+  it("ein Teil ohne eigene Zufahrt ist über den Verbund erreichbar", () => {
+    const { h, k } = grund();
+    const a = baue(h, k, "halle", { x: 10, y: 27, b: 20, t: 15 });
+    const b = baue(h, k, "halle", { x: 10, y: 42, b: 20, t: 15 }); // nur an Halle a
+    const an = analysiereHof(h, ctx);
+    expect(an.verbunden.has(b.id)).toBe(true);
+    expect(an.fehler).toEqual([]);
+    expect(an.verbundVon.get(b.id)!.id).toBe(a.id);
+  });
+
+  it("A3d-18: Busse teilen sich die Plätze des Verbunds; neue Busse bekommen die kleinste Id des Verbunds", () => {
+    const { h, a, b } = zweiHallen();
+    const an = analysiereHof(h, ctx);
+    const bel: Belegung[] = Array.from({ length: 10 }, (_, i) => ({ busId: i + 1, platz: { art: "halle", id: i < 5 ? a.id : b.id }, mass: SOLO }));
+    const frei = freiePlaetze(h, an, bel, SOLO, cfg);
+    expect(frei.map((f) => f.platz)).toEqual([{ art: "halle", id: a.id }]);
+    expect(frei[0].flaecheM2).toBeCloseTo(3.45 * 15, 9);
+    bel.push({ busId: 11, platz: { art: "halle", id: a.id }, mass: SOLO });
+    expect(freiePlaetze(h, an, bel, SOLO, cfg)).toEqual([]);
+  });
+
+  it("A3d-18: Abriss des Teils, in dem Busse stehen: Umzug in das verbleibende Teil, sonst gesperrt", () => {
+    const { h, a, b } = zweiHallen();
+    const drei: Belegung[] = [1, 2, 3].map((i) => ({ busId: i, platz: { art: "halle", id: a.id }, mass: SOLO }));
+    expect(umzuegeBeimAbriss(h, a.id, drei, ctx)).toEqual(new Map([[1, { art: "halle", id: b.id }], [2, { art: "halle", id: b.id }], [3, { art: "halle", id: b.id }]]));
+    expect(abrissErlaubt(h, a.id, drei, ctx)).toBe(true);
+    // Sechs Busse: Halle b allein hat nur 5 Plätze, der Abriss ist gesperrt
+    const sechs: Belegung[] = [1, 2, 3, 4, 5, 6].map((i) => ({ busId: i, platz: { art: "halle", id: i <= 3 ? a.id : b.id }, mass: SOLO }));
+    expect(umzuegeBeimAbriss(h, a.id, sechs, ctx)).toBeNull();
+    expect(abrissErlaubt(h, a.id, sechs, ctx)).toBe(false);
+    // Abriss von b mit Bussen nur in a: kein Umzug, a reicht für 3
+    expect(abrissErlaubt(h, b.id, drei, ctx)).toBe(true);
   });
 });

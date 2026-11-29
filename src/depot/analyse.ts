@@ -85,6 +85,52 @@ export function hallenPlaetze(halle: Rechteck, zugang: Kontakt[], bus: BusMass, 
   return best;
 }
 
+/** Fläche des Rechtecks r, die in den Teilen liegt (die Teile überlappen sich nicht). */
+function flaecheIn(r: Rechteck, teile: Rechteck[]): number {
+  let f = 0;
+  for (const t of teile) f += Math.max(0, Math.min(r.x + r.b, t.x + t.b) - Math.max(r.x, t.x)) * Math.max(0, Math.min(r.y + r.t, t.y + t.t) - Math.max(r.y, t.y));
+  return f;
+}
+
+/**
+ * Plätze in einem Hallen-Verbund für einen Bus (A3d-5): Für jede Richtung alle Zufahrtskanten des Verbunds, die in diese
+ * Richtung zeigen (je Linie zusammengefasst). Entlang jeder Kante von Nordwest Streifen (Busbreite + Seitenabstand) ×
+ * (Buslänge + Rangierraum) senkrecht zur Kante; ein Streifen zählt, wenn er ganz im Verbund liegt und keinen anderen
+ * überlappt. Es zählt die beste Richtung. Für ein Rechteck gleich `hallenPlaetze`.
+ */
+export function verbundHallenPlaetze(teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number {
+  const p = platzbedarf(bus, cfg);
+  let best = 0;
+  for (const s of SEITEN) {
+    const linien = new Map<number, [number, number][]>();
+    for (const b of teile)
+      for (const k of zugang.get(b.id) ?? []) {
+        if (k.seite !== s) continue;
+        const lage = s === "n" ? b.y : s === "s" ? b.y + b.t : s === "w" ? b.x : b.x + b.b;
+        linien.set(lage, [...(linien.get(lage) ?? []), [k.von, k.bis]]);
+      }
+    const gelegt: Rechteck[] = [];
+    for (const lage of [...linien.keys()].sort((a, b) => a - b))
+      for (const [von, bis] of vereinige(linien.get(lage)!))
+        for (let a = von; a + p.kurz <= bis + EPS; a += p.kurz) {
+          const r: Rechteck =
+            s === "n" ? { x: a, y: lage, b: p.kurz, t: p.lang } : s === "s" ? { x: a, y: lage - p.lang, b: p.kurz, t: p.lang }
+            : s === "w" ? { x: lage, y: a, b: p.lang, t: p.kurz } : { x: lage - p.lang, y: a, b: p.lang, t: p.kurz };
+          if (flaecheIn(r, teile) < r.b * r.t - 1e-6) continue;
+          if (gelegt.some((g) => g.x < r.x + r.b - EPS && r.x < g.x + g.b - EPS && g.y < r.y + r.t - EPS && r.y < g.y + g.t - EPS)) continue;
+          gelegt.push(r);
+        }
+    best = Math.max(best, gelegt.length);
+  }
+  return best;
+}
+
+/** Plätze einer Halle als Teil eines Verbunds: Verbundrechnung und Summe der Teile, der größere Wert (A3d-3, A3d-18). */
+export function hallenPlaetzeImVerbund(teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number {
+  const summe = teile.reduce((n, b) => n + hallenPlaetze(b, zugang.get(b.id) ?? [], bus, cfg), 0);
+  return teile.length < 2 ? summe : Math.max(summe, verbundHallenPlaetze(teile, zugang, bus, cfg));
+}
+
 /** Wie viele volle Felder a × b passen in das Rechteck (beide Ausrichtungen geprüft)? */
 export function felder(r: { b: number; t: number }, a: number, b: number): number {
   const f = (x: number, y: number) => Math.floor(x / a + EPS) * Math.floor(y / b + EPS);
@@ -263,7 +309,7 @@ export function groessere(a: Kapazitaet, b: Kapazitaet): Kapazitaet {
  * Rechnung über den ganzen Verbund (A3d-4 bis A3d-6), oder null, wenn der Typ (noch) keine eigene Verbundrechnung hat;
  * dann gilt die Summe der Teile.
  */
-export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKontext): Kapazitaet | null {
+export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKontext, zugang: Map<number, Kontakt[]> = new Map()): Kapazitaet | null {
   if (teile.length < 2) return null;
   const flaeche = teile.reduce((s, b) => s + b.b * b.t, 0);
   if (typ === "lager" || typ === "buero" || typ === "toilette" || typ === "kueche" || typ === "pausenraum") return raumKapazitaet(typ, flaeche, ctx.cfg);
@@ -271,6 +317,11 @@ export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKonte
     const bt = ctx.cfg.bauteile[typ];
     const n = felderImVerbund(teile, bt.feldA!, bt.feldB!);
     return typ === "werkstatt" ? { art: "werkstatt", arbeitsplaetze: n } : { art: "tankstelle", zapfsaeulen: n };
+  }
+  if (typ === "halle") {
+    const jeBauart: Record<string, number> = {};
+    for (const [k, m] of Object.entries(groessterJeBauart(ctx.busse))) jeBauart[k] = verbundHallenPlaetze(teile, zugang, m, ctx.cfg);
+    return { art: "halle", plaetze: verbundHallenPlaetze(teile, zugang, kleinsterBus(ctx.busse), ctx.cfg), jeBauart };
   }
   return null;
 }
@@ -465,7 +516,10 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
       if (ok) verbunden.add(b.id);
       else fehler.push({ code: "stellplatzNichtErreichbar", bauteil: b.id });
     } else if (b.typ === "halle") {
-      if (hallenPlaetze(b, zug, klein, cfg) > 0) verbunden.add(b.id);
+      // Ein Hallen-Verbund ist erreichbar, wenn er mindestens einen Platz hat; dann alle seine Teile (A3d-5)
+      const v = verbundVon.get(b.id)!;
+      const teile = v.teile.map((id) => alle.find((x) => x.id === id)!);
+      if (hallenPlaetzeImVerbund(teile, zugang, klein, cfg) > 0) verbunden.add(b.id);
       else fehler.push({ code: "halleNichtErreichbar", bauteil: b.id });
     } else if (BUSANLAGE.includes(b.typ)) {
       if (laengsteZufahrt(zug) >= cfg.zufahrtMinM - EPS) verbunden.add(b.id);
@@ -523,7 +577,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
     const mitVerbindung = teile.filter((b) => verbunden.has(b.id));
     const summeTeile = summeDerTeile((mitVerbindung.length ? mitVerbindung : teile).map((b) => kapazitaet.get(b.id)!));
-    const ganz = mitVerbindung.length === teile.length ? verbundRechnung(v.typ, teile, ctx) : null;
+    const ganz = mitVerbindung.length === teile.length ? verbundRechnung(v.typ, teile, ctx, zugang) : null;
     verbundKapazitaet.set(v.id, ganz ? groessere(ganz, summeTeile) : summeTeile);
   }
 
@@ -563,13 +617,16 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, verbundKapazitaet, summe };
 }
 
-/** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze.) */
+/** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze je Verbund.) */
 export function fuhrparkGrenze(hof: Betriebshof, a: HofAnalyse, bus: BusMass, cfg: BetriebshofConfig): number {
   let n = 0;
   for (const b of hof.bauteile) {
     if (!a.verbunden.has(b.id)) continue;
     if (b.typ === "stellplatz" && passtBus(bus, b, cfg)) n++;
-    else if (b.typ === "halle") n += hallenPlaetze(b, a.zugang.get(b.id) ?? [], bus, cfg);
+  }
+  for (const v of a.verbuende) {
+    if (v.typ !== "halle" || !v.teile.some((id) => a.verbunden.has(id))) continue;
+    n += hallenPlaetzeImVerbund(v.teile.map((id) => hof.bauteile.find((b) => b.id === id)!), a.zugang, bus, cfg);
   }
   return n;
 }

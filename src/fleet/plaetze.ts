@@ -1,9 +1,12 @@
 import type { BetriebshofConfig } from "../config";
-import { analysiereHof, hallenPlaetze, type HofAnalyse } from "../depot/analyse";
+import { analysiereHof, hallenPlaetzeImVerbund, type HofAnalyse } from "../depot/analyse";
 import { passtBus, platzbedarf, type Betriebshof, type BusMass, type HofKontext } from "../depot/hof";
 import { SEITEN, seitenTiefe } from "../depot/rechteck";
 
-/** Platz eines Busses im Betriebshof: ein Stellplatz (ein Bus) oder ein Platz in einer Halle. */
+/**
+ * Platz eines Busses im Betriebshof: ein Stellplatz (ein Bus) oder ein Platz in einer Halle. In der Halle ist `id` ein
+ * Teil des Hallen-Verbunds; die Plätze zählen über den ganzen Verbund (A3d-18).
+ */
 export interface PlatzRef {
   art: "stellplatz" | "halle";
   /** Id des Bauteils. */
@@ -23,6 +26,13 @@ export interface FreierPlatz {
 }
 
 const gleich = (a: PlatzRef, b: PlatzRef) => a.art === b.art && a.id === b.id;
+/** Gleicher Platz; in der Halle zählt der Verbund (A3d-18). */
+function gleicherPlatz(a: PlatzRef, b: PlatzRef, an: HofAnalyse): boolean {
+  if (a.art !== b.art) return false;
+  if (a.art !== "halle") return a.id === b.id;
+  const va = an.verbundVon.get(a.id), vb = an.verbundVon.get(b.id);
+  return !!va && va === vb;
+}
 
 /** Größte Maße einer Gruppe von Bussen (für die Halle: alle Plätze nebeneinander in der Breite des größten). */
 function groesste(busse: BusMass[]): BusMass {
@@ -50,12 +60,17 @@ export function freiePlaetze(hof: Betriebshof, a: HofAnalyse, belegung: Belegung
     if (b.typ === "stellplatz") {
       if (andere.some((x) => gleich(x.platz, { art: "stellplatz", id: b.id }))) continue;
       if (passtBus(bus, b, cfg)) out.push({ platz: { art: "stellplatz", id: b.id }, flaecheM2: b.b * b.t });
-    } else if (b.typ === "halle") {
-      const drin = andere.filter((x) => gleich(x.platz, { art: "halle", id: b.id })).map((x) => x.mass);
-      const alle = [...drin, bus];
-      if (hallenPlaetze(b, a.zugang.get(b.id) ?? [], groesste(alle), cfg) >= alle.length) {
-        out.push({ platz: { art: "halle", id: b.id }, flaecheM2: platzbedarf(bus, cfg).kurz * hallenTiefe(b, a, b.id, bus, cfg) });
-      }
+    }
+  }
+  // Hallen je Verbund: alle Busse, deren Teil zum Verbund gehört, teilen sich dessen Plätze (A3-21, A3d-18)
+  for (const v of a.verbuende) {
+    if (v.typ !== "halle" || !v.teile.some((id) => a.verbunden.has(id))) continue;
+    const teile = v.teile.map((id) => hof.bauteile.find((b) => b.id === id)!);
+    const drin = andere.filter((x) => x.platz.art === "halle" && v.teile.includes(x.platz.id)).map((x) => x.mass);
+    const alle = [...drin, bus];
+    if (hallenPlaetzeImVerbund(teile, a.zugang, groesste(alle), cfg) >= alle.length) {
+      const tiefe = Math.min(...teile.map((t) => hallenTiefe(t, a, t.id, bus, cfg)));
+      out.push({ platz: { art: "halle", id: v.id }, flaecheM2: platzbedarf(bus, cfg).kurz * tiefe });
     }
   }
   return out.sort((p, q) => p.flaecheM2 - q.flaecheM2 || p.platz.id - q.platz.id);
@@ -63,7 +78,7 @@ export function freiePlaetze(hof: Betriebshof, a: HofAnalyse, belegung: Belegung
 
 /** Ist der Platz für diesen Bus frei und passend? */
 export function platzFrei(hof: Betriebshof, a: HofAnalyse, belegung: Belegung[], bus: BusMass, platz: PlatzRef, cfg: BetriebshofConfig, ohneBusId?: number): boolean {
-  return freiePlaetze(hof, a, belegung, bus, cfg, ohneBusId).some((f) => gleich(f.platz, platz));
+  return freiePlaetze(hof, a, belegung, bus, cfg, ohneBusId).some((f) => gleicherPlatz(f.platz, platz, a));
 }
 
 /**
@@ -74,9 +89,38 @@ export function alleBusseHabenPlatz(hof: Betriebshof, a: HofAnalyse, belegung: B
   return belegung.every((b) => platzFrei(hof, a, belegung, b.mass, b.platz, cfg, b.busId));
 }
 
-/** Darf das Bauteil abgerissen werden? Nein, wenn danach ein Bus keinen gültigen Platz mehr hätte (Annahme A3-22). */
+/**
+ * Umzüge beim Abriss eines Hallenteils (A3d-18): Ein Bus, dessen Teil abgerissen wird, wechselt in das verbleibende Teil
+ * desselben bisherigen Verbunds mit der kleinsten Bauteil-Id, dessen Verbund nach dem Abriss für alle seine Busse
+ * einschließlich dieses Busses reicht. Liefert die neuen Plätze je Bus, oder null, wenn ein Bus keinen Platz fände.
+ */
+export function umzuegeBeimAbriss(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): Map<number, PlatzRef> | null {
+  const umzug = new Map<number, PlatzRef>();
+  const betroffen = belegung.filter((b) => b.platz.art === "halle" && b.platz.id === bauteilId).sort((p, q) => p.busId - q.busId);
+  if (!betroffen.length) return umzug;
+  const vorher = analysiereHof(hof, ctx).verbundVon.get(bauteilId);
+  const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.filter((x) => x.id !== bauteilId) };
+  const a = analysiereHof(probe, ctx);
+  const rest = (vorher?.teile ?? []).filter((id) => id !== bauteilId);
+  const aktuell = belegung.map((b) => ({ ...b }));
+  for (const b of betroffen) {
+    const ziel = rest.find((id) => {
+      const versuch = aktuell.map((x) => (x.busId === b.busId ? { ...x, platz: { art: "halle" as const, id } } : x));
+      return platzFrei(probe, a, versuch, b.mass, { art: "halle", id }, ctx.cfg, b.busId);
+    });
+    if (ziel === undefined) return null;
+    umzug.set(b.busId, { art: "halle", id: ziel });
+    aktuell.find((x) => x.busId === b.busId)!.platz = { art: "halle", id: ziel };
+  }
+  return umzug;
+}
+
+/** Darf das Bauteil abgerissen werden? Nein, wenn danach ein Bus keinen gültigen Platz mehr hätte (A3-22, A3d-13, A3d-18). */
 export function abrissErlaubt(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): boolean {
   if (!belegung.length) return true;
+  const umzug = umzuegeBeimAbriss(hof, bauteilId, belegung, ctx);
+  if (!umzug) return false;
+  const neu = belegung.map((b) => (umzug.has(b.busId) ? { ...b, platz: umzug.get(b.busId)! } : b));
   const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.filter((x) => x.id !== bauteilId) };
-  return alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), belegung, ctx.cfg);
+  return alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), neu, ctx.cfg);
 }

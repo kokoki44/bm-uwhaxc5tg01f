@@ -6,7 +6,7 @@ import {
 } from "../depot/hof";
 import type { Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { abrissErlaubt, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { abrissErlaubt, umzuegeBeimAbriss, type Belegung, type PlatzRef } from "../fleet/plaetze";
 import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
 import { torAnbindung } from "../world/standorte";
@@ -299,6 +299,12 @@ export function oeffneEditor(k: EditorKontext): void {
       if (!teilabrissLaesstMindestmass(hof, b.id, k.ctx)) {
         melde(t("editor.abrissZuKlein", { name: bezeichnung(b) }));
         return;
+      }
+      // Busse im abgerissenen Hallenteil wechseln in ein verbleibendes Teil desselben Verbunds (A3d-18)
+      const umzug = umzuegeBeimAbriss(hof, b.id, k.belegung?.() ?? [], k.ctx);
+      for (const [busId, platz] of umzug ?? []) {
+        const bus = k.spiel.fuhrpark.busse.find((x) => x.id === busId);
+        if (bus) bus.platz = platz;
       }
       const e = abreissen(hof, k.spiel, b.id, cfg);
       melde(t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e ?? 0) }), true);
