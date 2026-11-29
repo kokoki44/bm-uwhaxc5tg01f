@@ -4,7 +4,7 @@ import { fahrtZeiten } from "../src/linien/fahrplan";
 import { fange, fangIndex } from "../src/linien/fangen";
 import { erzeugeRichtungen, fuegeHaltEin, Haltestellen, legeLinieAn, neueHaltestelle, osmHaltId, planAnfrage, setzeTakt } from "../src/linien/linien";
 import { berechneLinie } from "../src/linien/plan";
-import { HaltIndex, haltLage } from "../src/linien/richtung";
+import { HaltIndex, haltLage, ohneOrtsteil } from "../src/linien/richtung";
 import { neuesNetz, type Linie, type Netz } from "../src/linien/typen";
 import { findRoute } from "../src/world/router";
 import type { World } from "../src/world/world";
@@ -113,6 +113,30 @@ describe("Beispiellinie Norderstedt (Handrechnung für den Bericht)", () => {
     expect(HIN.map(naechste)).toEqual(["Harksheide, Kielort", "Glashütte, Am Böhmerwald", "Glashütte, Hofweg"]);
     // Gegenrichtung: gleiche Namen, aber eindeutig unterscheidbar; keine Umkehr durch einen Kreisverkehr
     expect(RUECK.map(naechste)).toEqual(["Glashütte, Am Böhmerwald", "Harksheide, Wilhelm-Busch-Platz", "Harksheide, Heidehofweg (West)"]);
+  });
+
+  it("Anzeige hinter 'weiter Richtung' ohne Ortsteil, solange der Name eindeutig bleibt (Regression Nachtrag 3d)", () => {
+    const index = new HaltIndex(halte.alle());
+    // Kirchenweg: beide Richtungen begannen mit "Glashütte, ", jetzt unterscheidbar
+    expect(index.kurzname("Glashütte, Am Böhmerwald")).toBe("Am Böhmerwald");
+    expect(index.kurzname("Glashütte, Hofweg")).toBe("Hofweg");
+    expect(index.kurzname("Harksheide, Kielort")).toBe("Kielort");
+    // Name ohne Komma bleibt, wie er ist
+    expect(ohneOrtsteil("Kielort")).toBe("Kielort");
+    // Mehrdeutig: zwei Orte mit demselben Rest, oder ein anderer Name lautet schon wie der Rest; dann der volle Name
+    const mehrdeutig = new HaltIndex([
+      { id: "a", name: "Glashütte, Markt", snaps: [] },
+      { id: "b", name: "Garstedt, Markt", snaps: [] },
+      { id: "c", name: "Rathaus", snaps: [] },
+      { id: "d", name: "Mitte, Rathaus", snaps: [] },
+      { id: "e", name: "Mitte, Bahnhof", snaps: [] },
+      { id: "f", name: "Mitte, Bahnhof", snaps: [] },
+    ]);
+    expect(mehrdeutig.kurzname("Glashütte, Markt")).toBe("Glashütte, Markt");
+    expect(mehrdeutig.kurzname("Mitte, Rathaus")).toBe("Mitte, Rathaus");
+    expect(mehrdeutig.kurzname("Rathaus")).toBe("Rathaus");
+    // zwei Haltestellen mit demselben vollen Namen (Gegenhaltestelle) sind kein Konflikt
+    expect(mehrdeutig.kurzname("Mitte, Bahnhof")).toBe("Bahnhof");
   });
 
   it("gleiche Eingabe, gleiches Ergebnis auf dem echten Netz", () => {

@@ -14,6 +14,12 @@ export type Lage =
   | { art: "richtung"; strasse: string; naechste: string }
   | { art: "strasse"; strasse: string };
 
+/** Name ohne den Teil vor dem ersten Komma ("Glashütte, Am Böhmerwald" wird "Am Böhmerwald"). */
+export function ohneOrtsteil(name: string): string {
+  const i = name.indexOf(",");
+  return i < 0 ? name : name.slice(i + 1).trim();
+}
+
 /** Haltestellen je gerichtetem Abschnitt mit ihrer Lage t, für die Suche nach der nächsten Haltestelle. */
 export class HaltIndex {
   private readonly jeKante = new Map<number, { t: number; id: HaltId; name: string }[]>();
@@ -25,6 +31,23 @@ export class HaltIndex {
         this.jeKante.set(s.edge, l);
       }
     for (const l of this.jeKante.values()) l.sort((a, b) => a.t - b.t || a.id.localeCompare(b.id));
+    for (const h of halte) {
+      for (const k of new Set([h.name, ohneOrtsteil(h.name)])) {
+        const l = this.namenJeKurz.get(k) ?? new Set<string>();
+        l.add(h.name);
+        this.namenJeKurz.set(k, l);
+      }
+    }
+  }
+  private readonly namenJeKurz = new Map<string, Set<string>>();
+  /**
+   * Anzeigename hinter "weiter Richtung": der Teil nach dem ersten Komma (Ortsteil weggelassen), wenn kein anderer
+   * Haltestellenname so lautet oder so gekürzt wird; sonst der volle Name.
+   */
+  kurzname(name: string): string {
+    const k = ohneOrtsteil(name);
+    const l = this.namenJeKurz.get(k);
+    return k && l && l.size === 1 && l.has(name) ? k : name;
   }
   auf(edge: number) {
     return this.jeKante.get(edge) ?? [];

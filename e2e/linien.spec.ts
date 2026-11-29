@@ -29,8 +29,8 @@ test("Linie anlegen, Takt setzen, Fahrplan erzeugen, Bus zuweisen, Weiterspielen
   // Haltestelle in Fahrtrichtung (Nachtrag 3b), damit gleichnamige Haltestellen beider Straßenseiten unterscheidbar sind
   await ed.getByTestId("linie-suche").fill("Wilhelm-Busch");
   // Regression Prüfung 3c-1: Leerzeichen nach dem Komma vor "vorhanden"
-  await expect(ed.getByTestId("linie-treffer-o333727165")).toHaveText("Harksheide, Wilhelm-Busch-Platz (Segeberger Chaussee, weiter Richtung Harksheide, Kielort, vorhanden)");
-  await expect(ed.getByTestId("linie-treffer-o334310462")).toContainText("Segeberger Chaussee, weiter Richtung Harksheide, Heidehofweg (West)");
+  await expect(ed.getByTestId("linie-treffer-o333727165")).toHaveText("Harksheide, Wilhelm-Busch-Platz (Segeberger Chaussee, weiter Richtung Kielort, vorhanden)");
+  await expect(ed.getByTestId("linie-treffer-o334310462")).toContainText("Segeberger Chaussee, weiter Richtung Heidehofweg (West)");
   await ed.getByTestId("linie-treffer-o333727165").click();
   await sucheHalt(ed, "linie", "Kielort", "o333727166");
   await sucheHalt(ed, "linie", "Glashütter Kirchenweg", "o333727173");

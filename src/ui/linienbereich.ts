@@ -148,7 +148,7 @@ export function lageText(u: LinienUi, hd: HaltDaten, index = new HaltIndex(u.hal
   const l = haltLage(u.world.network, index, hd, L.richtungSucheM);
   const strasse = l.strasse || t("haltestelle.ohneStrasse");
   if (l.art === "beide") return t("haltestelle.lageBeide", { strasse });
-  if (l.art === "richtung") return t("haltestelle.lage", { strasse, naechste: l.naechste });
+  if (l.art === "richtung") return t("haltestelle.lage", { strasse, naechste: index.kurzname(l.naechste) });
   return strasse;
 }
 
