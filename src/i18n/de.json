@@ -274,6 +274,8 @@
   "aufstellung.laengs": "längs zur langen Seite",
   "bauteil.symbol.stellflaeche": "P",
   "editor.abrissZuKlein": "{name} lässt sich nicht abreißen: Ein verbleibendes Teil wäre kleiner als das Mindestmaß. Bitte zuerst das angebaute Teil abreißen.",
+  "editor.meldung.flaecheNichtErreichbar": "Auf {bauteil} erreicht ein Bus keinen Platz. Eine Fahrgasse muss an einem Ende über die ganze Gassenbreite an Fahrweg oder Tor grenzen.",
+  "editor.meldung.gasseOhneAnschluss": "Auf {bauteil} hat mindestens eine Fahrgasse keinen Anschluss an Fahrweg oder Tor; ihre Plätze zählen nicht.",
   "editor.meldung.verbundZuKlein": "In {bauteil} passt das Mindestmaß nicht. Ein angebautes Teil darf kleiner sein, der ganze Verbund muss das Mindestmaß enthalten.",
   "editor.abrissBelegt": "{name} lässt sich nicht abreißen: Ein Bus hätte danach keinen gültigen Platz mehr. Bitte den Bus vorher umsetzen oder verkaufen.",
 

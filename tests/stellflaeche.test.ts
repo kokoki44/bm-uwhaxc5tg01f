@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
-import { analysiereHof } from "../src/depot/analyse";
+import { analysiereHof, fuhrparkGrenze } from "../src/depot/analyse";
+import { berechneWege } from "../src/depot/wege";
 import { abreissen, bauen, ladeHof, neuerHof, serialisiereHof, standardFlaeche, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
 import type { Rechteck } from "../src/depot/rechteck";
 import { stellflaechenMuster } from "../src/depot/stellflaeche";
@@ -110,5 +111,58 @@ describe("Speichern (A3d-14)", () => {
     const kaputt = JSON.parse(serialisiereHof(h));
     kaputt.bauteile[1].aufstellung = "quer";
     expect(() => ladeHof(kaputt)).toThrow(/Stellplatzfläche ungültig/);
+  });
+});
+
+describe("Anbindung und Wege (A3d-10, A3d-16)", () => {
+  /** Tor im Westen, Fahrweg quer (y 40 bis 47). Nördlich davon die Fläche 60 × 40 bei x 20. */
+  function grund(fahrwegBisX = 200) {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 40, b: fahrwegBisX - 4, t: 7 });
+    return { h, k };
+  }
+
+  it("senkrecht: die Gasse läuft in x und endet an einem Fahrweg im Westen, alle 34 Plätze erreichbar und gezählt", () => {
+    const { h, k } = grund();
+    baue(h, k, "fahrweg", { x: 16, y: 0, b: 4, t: 40 }); // Zubringer westlich der Fläche, an den Querweg angeschlossen
+    const f = baue(h, k, "stellflaeche", { x: 20, y: 0, b: 60, t: 40 }, SOLO_PLATZ);
+    const an = analysiereHof(h, ctx);
+    expect(an.fehler).toEqual([]);
+    expect(an.flaechen.get(f.id)).toMatchObject({ angeschlossen: [true], erreichbar: 34 });
+    expect(an.verbunden.has(f.id)).toBe(true);
+    expect(an.summe.flaechenplaetze).toBe(34);
+    expect(an.summe.abstellplaetze).toBe(34);
+    expect(fuhrparkGrenze(h, an, SOLO, cfg)).toBe(34);
+    // Wege: zu jedem Platz einer, über den Zubringer in die Gasse; der erste Platz liegt am Westende der Gasse
+    const w = berechneWege(h, an, cfg);
+    expect(w.flaechenPlaetze.size).toBe(34);
+    const p1 = w.flaechenPlaetze.get(`${f.id}:1`)!;
+    expect(p1.punkte[p1.punkte.length - 1]).toEqual([21.725, 6.75]);
+    expect(p1.fahrzeitS).toBeGreaterThan(0);
+    // Pauschalwert zum Abstellplatz: Mittel über alle Plätze der Fläche
+    const mittel = [...w.flaechenPlaetze.values()].reduce((s, x) => s + x.fahrzeitS, 0) / 34;
+    expect(w.pauschal.zumAbstellplatzS).toBeCloseTo(mittel, 9);
+  });
+
+  it("Fläche ohne angeschlossene Gasse: Fehler, keine Plätze gezählt", () => {
+    const { h, k } = grund();
+    const f = baue(h, k, "stellflaeche", { x: 20, y: 0, b: 60, t: 40 }, SOLO_PLATZ); // Gasse endet bei x 20 und x 80, dort kein Fahrweg
+    const an = analysiereHof(h, ctx);
+    expect(an.fehler).toContainEqual({ code: "flaecheNichtErreichbar", bauteil: f.id });
+    expect(an.summe.flaechenplaetze).toBe(0);
+  });
+
+  it("längs: zwei Gassen enden im Süden am Querweg; reicht der Querweg nur bis zur ersten, Warnung und nur deren 22 Plätze", () => {
+    const voll = grund();
+    const f = baue(voll.h, voll.k, "stellflaeche", { x: 20, y: 0, b: 60, t: 40 }, { ...SOLO_PLATZ, aufstellung: "laengs" });
+    expect(analysiereHof(voll.h, ctx).flaechen.get(f.id)).toMatchObject({ angeschlossen: [true, true], erreichbar: 33 });
+    const teil = grund(50); // Querweg bis x 50: erste Gasse (x 33,5 bis 37) angeschlossen, zweite (x 64 bis 67,5) nicht
+    const g = baue(teil.h, teil.k, "stellflaeche", { x: 20, y: 0, b: 60, t: 40 }, { ...SOLO_PLATZ, aufstellung: "laengs" });
+    const an = analysiereHof(teil.h, ctx);
+    expect(an.flaechen.get(g.id)).toMatchObject({ angeschlossen: [true, false], erreichbar: 22 });
+    expect(an.warnungen).toContainEqual({ code: "gasseOhneAnschluss", bauteil: g.id });
+    expect(an.fehler).toEqual([]);
+    expect(berechneWege(teil.h, an, cfg).flaechenPlaetze.size).toBe(22);
   });
 });

@@ -4,14 +4,28 @@ import {
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
-import { stellflaechenMuster, type Aufstellung } from "./stellflaeche";
+import { stellflaechenMuster, type Aufstellung, type FlaechenMuster } from "./stellflaeche";
 import { bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
 
 export type HofMeldungCode =
   | "keinTor" | "torNichtAmRand" | "nichtVerbunden" | "getrennteNetze" | "stellplatzNichtErreichbar" | "halleNichtErreichbar"
-  | "sackgasse" | "keineWendemoeglichkeit" | "verbundZuKlein";
+  | "sackgasse" | "keineWendemoeglichkeit" | "verbundZuKlein" | "flaecheNichtErreichbar" | "gasseOhneAnschluss";
+
+/** Stellplatzfläche nach der Analyse (A3d-9, A3d-10): Muster über das Rechteck des Verbunds, angeschlossene Gassen. */
+export interface FlaechenInfo {
+  /** Verbund-Id (kleinste Bauteil-Id). */
+  id: number;
+  rechteck: Rechteck;
+  muster: FlaechenMuster;
+  /** Je Gasse: liegt an mindestens einem Ende über die ganze Gassenbreite ein erreichbares Tor oder ein Fahrweg? */
+  angeschlossen: boolean[];
+  /** Fahrfläche (Tor oder Fahrweg) je angeschlossener Gasse, an der sie hängt; sonst null. */
+  anschlussAn: (number | null)[];
+  /** Erreichbare Plätze (Platz an einer angeschlossenen Gasse). */
+  erreichbar: number;
+}
 
 export interface HofMeldung {
   code: HofMeldungCode;
@@ -73,6 +87,8 @@ export interface HofAnalyse {
   verbundVon: Map<number, Verbund>;
   /** Stellplatzflächen, die sich berühren, aber nicht verschmolzen sind (A3d-9a). */
   nichtVerschmolzen: number[];
+  /** Stellplatzflächen je Verbund-Id (A3d-10). */
+  flaechen: Map<number, FlaechenInfo>;
   /** Kapazität je Verbund (Schlüssel: Verbund-Id) nach der Grundregel A3d-3. */
   verbundKapazitaet: Map<number, Kapazitaet>;
   summe: HofSumme;
@@ -564,6 +580,33 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     if (!BUSANLAGE.includes(v.typ) || v.teile.length < 2) continue;
     if (verbundZufahrt(v.teile.map((id) => alle.find((b) => b.id === id)!), zugang) >= cfg.zufahrtMinM - EPS) for (const id of v.teile) verbunden.add(id);
   }
+  // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden über die ganze Gassenbreite ein
+  // erreichbares Tor oder ein Fahrweg liegt. Plätze an angeschlossenen Gassen sind erreichbar.
+  const flaechen = new Map<number, FlaechenInfo>();
+  for (const v of verbuende) {
+    if (v.typ !== "stellflaeche") continue;
+    const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
+    const rechteck = umriss(teile);
+    const e = teile[0];
+    const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
+    const anschlussAn = muster.gassen.map((g) => {
+      const enden: Seite[] = g.b >= g.t ? ["w", "o"] : ["n", "s"];
+      const breite = g.b >= g.t ? g.t : g.b;
+      const d = fahrErreichbar.find((x) => {
+        const k = kontakt(g, x);
+        return !!k && enden.includes(k.seite) && k.bis - k.von >= breite - 1e-6;
+      });
+      return d ? d.id : null;
+    });
+    const angeschlossen = anschlussAn.map((x) => x !== null);
+    const erreichbar = muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length;
+    flaechen.set(v.id, { id: v.id, rechteck, muster, angeschlossen, anschlussAn, erreichbar });
+    if (erreichbar > 0) {
+      for (const id of v.teile) verbunden.add(id);
+      if (angeschlossen.some((x) => !x)) warnungen.push({ code: "gasseOhneAnschluss", bauteil: v.id });
+    } else fehler.push({ code: "flaecheNichtErreichbar", bauteil: v.id });
+  }
+
   // Räume ohne Busverkehr: an Fahrfläche oder an einem verbundenen Gebäude
   let geaendert = true;
   while (geaendert) {
@@ -593,7 +636,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   for (const id of ohneWendemoeglichkeit(fahrErreichbar, nachbarn, torSeite, f, cfg)) {
     const d = fahrErreichbar.find((x) => x.id === id)!;
     // Nur Fahrwege, an denen Bus-Plätze liegen (Stellplätze, Ladeplätze, Hallen mit Zufahrt über diesen Weg)
-    const mitPlaetzen = alle.some((b) => {
+    const mitPlaetzen = [...flaechen.values()].some((fl) => fl.anschlussAn.includes(id)) || alle.some((b) => {
       if (!(BUSPLATZ.includes(b.typ) || b.typ === "halle") || !verbunden.has(b.id)) return false;
       const k = kontakt(b, d);
       return !!k && k.bis - k.von >= Math.min(cfg.zufahrtMinM, kleinsterBus(ctx.busse).breiteM) - EPS;
@@ -625,7 +668,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const k = verbundKapazitaet.get(v.id)!;
     if (k.art === "stellplatz") summe.stellplaetze++;
     else if (k.art === "halle") summe.hallenplaetze += k.plaetze;
-    else if (k.art === "stellflaeche") summe.flaechenplaetze += k.plaetze;
+    else if (k.art === "stellflaeche") summe.flaechenplaetze += flaechen.get(v.id)?.erreichbar ?? 0;
     else if (k.art === "werkstatt") summe.werkstattArbeitsplaetze += k.arbeitsplaetze;
     else if (k.art === "tankstelle") summe.zapfsaeulen += k.zapfsaeulen;
     else if (k.art === "ladeplatz") summe.ladepunkte++;
@@ -650,7 +693,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   if (!alle.some((b) => b.typ === "werkstatt" && verbunden.has(b.id))) fehltFuerBetrieb.push("werkstatt");
   if (!alle.some((b) => b.typ === "buero" && verbunden.has(b.id))) fehltFuerBetrieb.push("buero");
   const gueltig = fehler.length === 0;
-  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, verbundKapazitaet, summe };
+  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, flaechen, verbundKapazitaet, summe };
 }
 
 /** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze je Verbund.) */
@@ -664,6 +707,8 @@ export function fuhrparkGrenze(hof: Betriebshof, a: HofAnalyse, bus: BusMass, cf
     if (v.typ !== "halle" || !v.teile.some((id) => a.verbunden.has(id))) continue;
     n += hallenPlaetzeImVerbund(v.teile.map((id) => hof.bauteile.find((b) => b.id === id)!), a.zugang, bus, cfg);
   }
+  // Plätze auf Stellplatzflächen zählen wie Stellplätze (Konzept), wenn der Bus auf das Platzmaß passt
+  for (const fl of a.flaechen.values()) if (fl.muster.plaetze.length && passtBus(bus, fl.muster.plaetze[0], cfg)) n += fl.erreichbar;
   return n;
 }
 

@@ -22,6 +22,8 @@ export interface HofPauschal {
 
 export interface HofWege {
   je: Map<number, Weg>;
+  /** Wege zu den erreichbaren Plätzen der Stellplatzflächen, Schlüssel "Verbund-Id:Platznummer" (A3d-16). */
+  flaechenPlaetze: Map<string, Weg>;
   pauschal: HofPauschal;
 }
 
@@ -83,6 +85,30 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
   // Übergang zwischen zwei Fahrflächen nur, wenn sie breit genug verbunden sind (wie in der Prüfung des Layouts)
   const verbundenPaar = new Set<string>();
   for (const [id, ns] of a.fahrNachbarn) for (const n of ns) verbundenPaar.add(`${id},${n}`);
+  // Angeschlossene Gassen der Stellplatzflächen sind befahrbar (A3d-16): Zellen, deren Mitte in der Gasse liegt; eigene
+  // Kennungen oberhalb aller Bauteil-Ids, Übergang nur zur Fahrfläche, an der die Gasse hängt
+  const gassenZellen = new Map<string, number>();
+  let naechste = Math.max(hof.naechsteId, ...hof.bauteile.map((b) => b.id + 1));
+  for (const fl of a.flaechen.values())
+    fl.muster.gassen.forEach((g, gi) => {
+      const an = fl.anschlussAn[gi];
+      if (an === null) return;
+      const kennung = naechste++;
+      gassenZellen.set(`${fl.id}:${gi}`, kennung);
+      verbundenPaar.add(`${kennung},${an}`);
+      verbundenPaar.add(`${an},${kennung}`);
+      for (let j = Math.max(0, Math.round(g.y - f.y - 0.5)); j < H; j++) {
+        const mj = f.y + j + 0.5;
+        if (mj < g.y - 1e-9) continue;
+        if (mj >= g.y + g.t - 1e-9) break;
+        for (let i = Math.max(0, Math.round(g.x - f.x - 0.5)); i < W; i++) {
+          const mi = f.x + i + 0.5;
+          if (mi < g.x - 1e-9) continue;
+          if (mi >= g.x + g.b - 1e-9) break;
+          fahrbar[j * W + i] = kennung;
+        }
+      }
+    });
   const darf = (p: number, q: number) => fahrbar[p] === fahrbar[q] || verbundenPaar.has(`${fahrbar[p]},${fahrbar[q]}`);
   const dist = new Float64Array(W * H).fill(Infinity);
   const vor = new Int32Array(W * H).fill(-1);
@@ -168,14 +194,41 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
     return opts.sort((p, q) => p[0] - q[0])[0][1];
   }
 
-  const mittel = (typen: string[]) => {
-    const z = hof.bauteile.filter((b) => typen.includes(b.typ) && je.has(b.id)).map((b) => je.get(b.id)!.fahrzeitS);
+  // Wege zu den Plätzen der Stellplatzflächen: von der nächsten Gassenzelle vor der Stirnseite in die Mitte des Platzes
+  const flaechenPlaetze = new Map<string, Weg>();
+  for (const fl of a.flaechen.values())
+    for (const pl of fl.muster.plaetze) {
+      const kennung = gassenZellen.get(`${fl.id}:${pl.gasse}`);
+      if (kennung === undefined) continue;
+      let best = Infinity, bestZelle = -1;
+      for (let n = 0; n < W * H; n++) {
+        if (fahrbar[n] !== kennung || !Number.isFinite(dist[n])) continue;
+        const mx = f.x + (n % W) + 0.5, my = f.y + Math.floor(n / W) + 0.5;
+        // Zelle vor der Stirnseite: entlang der Gasse innerhalb der Platzbreite, quer dazu die nächste Zeile
+        const vor = pl.stirn === "n" || pl.stirn === "s" ? mx >= pl.x && mx < pl.x + pl.b : my >= pl.y && my < pl.y + pl.t;
+        if (!vor) continue;
+        const abstand = pl.stirn === "s" ? my - (pl.y + pl.t) : pl.stirn === "n" ? pl.y - my : pl.stirn === "o" ? mx - (pl.x + pl.b) : pl.x - mx;
+        const d = dist[n] + Math.abs(abstand) + (pl.stirn === "n" || pl.stirn === "s" ? pl.t : pl.b) / 2;
+        if (d < best) (best = d), (bestZelle = n);
+      }
+      if (bestZelle < 0) continue;
+      const punkte: [number, number][] = [];
+      for (let n = bestZelle; n >= 0; n = vor[n]) punkte.push([f.x + (n % W) + 0.5, f.y + Math.floor(n / W) + 0.5]);
+      punkte.reverse();
+      if (a.torSeite.size) punkte.unshift(nahesterRand(punkte[0][0], punkte[0][1]));
+      punkte.push([pl.x + pl.b / 2, pl.y + pl.t / 2]);
+      flaechenPlaetze.set(`${fl.id}:${pl.nr}`, { laengeM: best, fahrzeitS: best / ms, punkte });
+    }
+
+  const mittel = (typen: string[], extra: Weg[] = []) => {
+    const z = [...hof.bauteile.filter((b) => typen.includes(b.typ) && je.has(b.id)).map((b) => je.get(b.id)!.fahrzeitS), ...extra.map((w) => w.fahrzeitS)];
     return z.length ? z.reduce((s, v) => s + v, 0) / z.length : null;
   };
   return {
     je,
+    flaechenPlaetze,
     pauschal: {
-      zumAbstellplatzS: mittel(["stellplatz", "halle"]),
+      zumAbstellplatzS: mittel(["stellplatz", "halle"], [...flaechenPlaetze.values()]),
       zurWerkstattS: mittel(["werkstatt"]),
       zurWaschanlageS: mittel(["waschanlage"]),
       zurTankstelleS: mittel(["tankstelle"]),
