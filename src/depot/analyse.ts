@@ -1,6 +1,6 @@
 import type { BetriebshofConfig } from "../config";
 import {
-  BEFAHRBAR, BUSANLAGE, BUSPLATZ, GEBAEUDE, groessterJeBauart, kleinsterBus, passtBus, platzbedarf, RAUM,
+  BEFAHRBAR, BUSANLAGE, BUSPLATZ, GEBAEUDE, groessterJeBauart, kleinsterBus, mindestmass, passtBus, platzbedarf, RAUM,
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
@@ -10,7 +10,7 @@ const EPS = 1e-9;
 
 export type HofMeldungCode =
   | "keinTor" | "torNichtAmRand" | "nichtVerbunden" | "getrennteNetze" | "stellplatzNichtErreichbar" | "halleNichtErreichbar"
-  | "sackgasse" | "keineWendemoeglichkeit";
+  | "sackgasse" | "keineWendemoeglichkeit" | "verbundZuKlein";
 
 export interface HofMeldung {
   code: HofMeldungCode;
@@ -89,6 +89,64 @@ export function hallenPlaetze(halle: Rechteck, zugang: Kontakt[], bus: BusMass, 
 export function felder(r: { b: number; t: number }, a: number, b: number): number {
   const f = (x: number, y: number) => Math.floor(x / a + EPS) * Math.floor(y / b + EPS);
   return Math.max(f(r.b, r.t), f(r.t, r.b));
+}
+
+/**
+ * Volle Felder a × b im Verbund (A3d-4): Zellen des 1-m-Rasters zeilenweise ab Nordwest (kleinstes y, dann kleinstes x);
+ * ein Feld wird gelegt, wenn alle seine Zellen im Verbund liegen und frei sind. Vier feste Durchläufe (nur quer, nur
+ * längs, je Zelle erst quer dann längs, je Zelle erst längs dann quer), es zählt der größte. Quer: kurze Seite a in x.
+ * Eine feste Näherung: exakt für Rechtecke, bei L- und T-Formen nicht immer optimal.
+ */
+export function felderImVerbund(teile: Rechteck[], a: number, b: number): number {
+  if (!teile.length) return 0;
+  const x0 = Math.min(...teile.map((r) => r.x)), y0 = Math.min(...teile.map((r) => r.y));
+  const W = Math.round(Math.max(...teile.map((r) => r.x + r.b)) - x0), H = Math.round(Math.max(...teile.map((r) => r.y + r.t)) - y0);
+  const fa = Math.ceil(a - EPS), fb = Math.ceil(b - EPS);
+  const drin = new Uint8Array(W * H);
+  for (const r of teile)
+    for (let y = Math.round(r.y - y0); y < Math.round(r.y - y0 + r.t); y++) for (let x = Math.round(r.x - x0); x < Math.round(r.x - x0 + r.b); x++) drin[y * W + x] = 1;
+  const quer: [number, number] = [fa, fb], laengs: [number, number] = [fb, fa];
+  const durchlauf = (versuche: [number, number][]) => {
+    const belegt = new Uint8Array(W * H);
+    const passt = (x: number, y: number, w: number, h: number) => {
+      if (x + w > W || y + h > H) return false;
+      for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (!drin[j * W + i] || belegt[j * W + i]) return false;
+      return true;
+    };
+    let n = 0;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        if (!drin[y * W + x] || belegt[y * W + x]) continue;
+        for (const [w, h] of versuche) {
+          if (!passt(x, y, w, h)) continue;
+          for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) belegt[j * W + i] = 1;
+          n++;
+          break;
+        }
+      }
+    return n;
+  };
+  return Math.max(durchlauf([quer]), durchlauf([laengs]), durchlauf([quer, laengs]), durchlauf([laengs, quer]));
+}
+
+/** Längste zusammenhängende Zufahrt eines Verbunds: Kanten der Teile auf derselben Linie (Seite und Lage) zusammengefasst. */
+export function verbundZufahrt(teile: Bauteil[], zugang: Map<number, Kontakt[]>): number {
+  const linien = new Map<string, [number, number][]>();
+  for (const b of teile)
+    for (const k of zugang.get(b.id) ?? []) {
+      const lage = k.seite === "n" ? b.y : k.seite === "s" ? b.y + b.t : k.seite === "w" ? b.x : b.x + b.b;
+      const key = `${k.seite}:${lage}`;
+      linien.set(key, [...(linien.get(key) ?? []), [k.von, k.bis]]);
+    }
+  let best = 0;
+  for (const iv of linien.values()) for (const [a, b] of vereinige(iv)) best = Math.max(best, b - a);
+  return best;
+}
+
+/** Passt das Mindestmaß des Typs in den Verbund (A3d-19)? Einzelne Rechtecke wurden beim Bau schon geprüft. */
+export function mindestmassImVerbund(typ: BauteilTyp, teile: Rechteck[], ctx: HofKontext): boolean {
+  const m = mindestmass(typ, ctx);
+  return felderImVerbund(teile, m.kurz, m.lang) >= 1;
 }
 
 /** Beschäftigte, für die eine Zahl von Toiletten nach ASR A4.1 (niedrige Gleichzeitigkeit) reicht. */
@@ -209,6 +267,11 @@ export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKonte
   if (teile.length < 2) return null;
   const flaeche = teile.reduce((s, b) => s + b.b * b.t, 0);
   if (typ === "lager" || typ === "buero" || typ === "toilette" || typ === "kueche" || typ === "pausenraum") return raumKapazitaet(typ, flaeche, ctx.cfg);
+  if (typ === "werkstatt" || typ === "tankstelle") {
+    const bt = ctx.cfg.bauteile[typ];
+    const n = felderImVerbund(teile, bt.feldA!, bt.feldB!);
+    return typ === "werkstatt" ? { art: "werkstatt", arbeitsplaetze: n } : { art: "tankstelle", zapfsaeulen: n };
+  }
   return null;
 }
 
@@ -393,6 +456,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
 
   const verbunden = new Set<number>(erreichbar);
   const klein = kleinsterBus(ctx.busse);
+  const { verbuende, von: verbundVon } = bildeVerbuende(alle, cfg);
   for (const b of alle) {
     const zug = zugang.get(b.id) ?? [];
     if (BUSPLATZ.includes(b.typ)) {
@@ -406,6 +470,12 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     } else if (BUSANLAGE.includes(b.typ)) {
       if (laengsteZufahrt(zug) >= cfg.zufahrtMinM - EPS) verbunden.add(b.id);
     }
+  }
+  // Ein Verbund ist ein Bauteil: Werkstatt, Waschanlage und Tankstelle brauchen die Zufahrt am ganzen Verbund (Kanten
+  // aller Teile auf derselben Linie zusammengefasst); dann sind alle Teile verbunden
+  for (const v of verbuende) {
+    if (!BUSANLAGE.includes(v.typ) || v.teile.length < 2) continue;
+    if (verbundZufahrt(v.teile.map((id) => alle.find((b) => b.id === id)!), zugang) >= cfg.zufahrtMinM - EPS) for (const id of v.teile) verbunden.add(id);
   }
   // Räume ohne Busverkehr: an Fahrfläche oder an einem verbundenen Gebäude
   let geaendert = true;
@@ -448,7 +518,6 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
 
   // Verbünde (A3d-1): Kapazität nach der Grundregel A3d-3. Die Summe der Teile zählt nur verbundene Teile (wie bisher);
   // die Rechnung über den ganzen Verbund nur, wenn alle Teile verbunden sind.
-  const { verbuende, von: verbundVon } = bildeVerbuende(alle, cfg);
   const verbundKapazitaet = new Map<number, Kapazitaet>();
   for (const v of verbuende) {
     const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
@@ -478,6 +547,13 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   }
   summe.abstellplaetze = summe.stellplaetze + summe.hallenplaetze;
 
+  // Ein Verbund, in den das Mindestmaß seines Typs nicht passt, macht das Layout ungültig (A3d-19)
+  for (const v of verbuende) {
+    if (v.teile.length < 2) continue;
+    const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
+    if (!mindestmassImVerbund(v.typ, teile, ctx)) fehler.push({ code: "verbundZuKlein", bauteil: v.id });
+  }
+
   const fehltFuerBetrieb: BauteilTyp[] = [];
   if (!alle.some((b) => b.typ === "tor" && verbunden.has(b.id))) fehltFuerBetrieb.push("tor");
   if (summe.abstellplaetze === 0) fehltFuerBetrieb.push("stellplatz");
@@ -496,4 +572,19 @@ export function fuhrparkGrenze(hof: Betriebshof, a: HofAnalyse, bus: BusMass, cf
     else if (b.typ === "halle") n += hallenPlaetze(b, a.zugang.get(b.id) ?? [], bus, cfg);
   }
   return n;
+}
+
+/**
+ * Darf ein Teil abgerissen werden, ohne dass ein Verbund danach kleiner als das Mindestmaß seines Typs ist (A3d-19)?
+ * Die Plätze der Busse prüft `abrissErlaubt` (A3-22, A3d-13).
+ */
+export function teilabrissLaesstMindestmass(hof: Betriebshof, bauteilId: number, ctx: HofKontext): boolean {
+  const vorher = bildeVerbuende(hof.bauteile, ctx.cfg).von.get(bauteilId);
+  if (!vorher || vorher.teile.length < 2) return true;
+  const probe = hof.bauteile.filter((b) => b.id !== bauteilId);
+  const nachher = bildeVerbuende(probe, ctx.cfg).von;
+  // Jedes verbleibende Teil des bisherigen Verbunds liegt danach in einem Verbund, der das Mindestmaß enthält
+  return vorher.teile
+    .filter((id) => id !== bauteilId)
+    .every((id) => mindestmassImVerbund(vorher.typ, nachher.get(id)!.teile.map((t) => probe.find((b) => b.id === t)!), ctx));
 }

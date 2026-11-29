@@ -1,7 +1,7 @@
 import type { Bus } from "../catalog/katalog";
 import type { BetriebshofConfig, GrundstueckConfig } from "../config";
 import type { LonLat } from "../world/geo";
-import { enthaelt, flaecheM2, kurzLang, ueberlappt, type Rechteck, type Seite } from "./rechteck";
+import { enthaelt, flaecheM2, kontakt, kurzLang, ueberlappt, type Rechteck, type Seite } from "./rechteck";
 
 /** Alle Bauteile der Bauteiltabelle im Konzept. Alle sind von Anfang an baubar. */
 export const BAUTEIL_TYPEN = [
@@ -127,10 +127,21 @@ export function pruefeLage(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: 
   if (![r.x, r.y, r.b, r.t].every(Number.isInteger) || r.b <= 0 || r.t <= 0) return "ungueltigeMasse";
   const min = mindestmass(typ, ctx);
   const [kurz, lang] = kurzLang(r);
-  if (kurz < min.kurz - 1e-9 || lang < min.lang - 1e-9) return "zuKlein";
+  // Ein Anbau an ein Teil gleichen Typs darf kleiner als das Mindestmaß sein (A3d-19); der Verbund prüft das Mindestmaß
+  if ((kurz < min.kurz - 1e-9 || lang < min.lang - 1e-9) && !istAnbau(hof, typ, r, ctx, ohneId)) return "zuKlein";
   if (!enthaelt(hof.grundstueck.flaeche, r)) return "ausserhalb";
   if (hof.bauteile.some((b) => b.id !== ohneId && ueberlappt(b, r))) return "ueberlappung";
   return null;
+}
+
+/** Schließt das Rechteck mit mindestens `verbundKontaktMinM` Kante an ein bestehendes Teil gleichen Typs an, das verschmilzt? */
+export function istAnbau(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, ohneId?: number): boolean {
+  if (!ctx.cfg.verbundTypen.includes(typ)) return false;
+  return hof.bauteile.some((b) => {
+    if (b.id === ohneId || b.typ !== typ) return false;
+    const k = kontakt(r, b);
+    return !!k && k.bis - k.von >= ctx.cfg.verbundKontaktMinM - 1e-9;
+  });
 }
 
 export type BauErgebnis = { ok: true; bauteil: Bauteil; kostenEur: number } | { ok: false; fehler: BauFehler };

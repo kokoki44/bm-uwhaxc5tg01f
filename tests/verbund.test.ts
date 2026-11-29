@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
-import { analysiereHof } from "../src/depot/analyse";
+import { analysiereHof, felderImVerbund, teilabrissLaesstMindestmass } from "../src/depot/analyse";
 import { bauen, neuerHof, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext, type Kasse } from "../src/depot/hof";
 import type { Rechteck } from "../src/depot/rechteck";
 
@@ -97,5 +97,95 @@ describe("Lager und Räume im Verbund (A3d-3, A3d-6)", () => {
     const an = analysiereHof(h, ctx);
     expect(an.verbundKapazitaet.get(p.id)).toEqual(an.kapazitaet.get(p.id));
     expect(an.summe.pausenPlaetze).toBe(14);
+  });
+});
+
+/** Vorgegebener Stand (wie aus einem Spielstand): Rechteck ohne Prüfung beim Bau. */
+function setze(h: Betriebshof, typ: BauteilTyp, r: Rechteck) {
+  const b = { id: h.naechsteId++, typ, ...r };
+  h.bauteile.push(b);
+  return b;
+}
+
+describe("Werkstatt und Tankstelle im Verbund (A3d-4)", () => {
+  it("3 × 15 neben 3 × 15 ergibt einen Arbeitsplatz, jedes Teil allein keinen (vorgegebener Stand); Zufahrt über den ganzen Verbund", () => {
+    const { h } = grund();
+    const a = setze(h, "werkstatt", { x: 10, y: 27, b: 3, t: 15 });
+    const b = setze(h, "werkstatt", { x: 13, y: 27, b: 3, t: 15 });
+    const an = analysiereHof(h, ctx);
+    expect([an.kapazitaet.get(a.id), an.kapazitaet.get(b.id)]).toEqual([{ art: "werkstatt", arbeitsplaetze: 0 }, { art: "werkstatt", arbeitsplaetze: 0 }]);
+    // Je Teil nur 3 m Zufahrt, zusammen 6 m: der Verbund ist verbunden
+    expect(an.verbunden.has(a.id) && an.verbunden.has(b.id)).toBe(true);
+    expect(an.verbundKapazitaet.get(a.id)).toEqual({ art: "werkstatt", arbeitsplaetze: 1 });
+    expect(an.summe.werkstattArbeitsplaetze).toBe(1);
+    expect(an.fehler).toEqual([]);
+  });
+
+  it("8 × 15 neben 7 × 15 (zusammen 15 × 15) ergibt 3 statt 1 + 1 Arbeitsplätze", () => {
+    const { h, k } = grund();
+    const a = baue(h, k, "werkstatt", { x: 10, y: 27, b: 8, t: 15 });
+    baue(h, k, "werkstatt", { x: 18, y: 27, b: 7, t: 15 });
+    const an = analysiereHof(h, ctx);
+    expect(an.kapazitaet.get(a.id)).toEqual({ art: "werkstatt", arbeitsplaetze: 1 });
+    expect(an.verbundKapazitaet.get(a.id)).toEqual({ art: "werkstatt", arbeitsplaetze: 3 });
+  });
+
+  it("L-Form: 20 × 5 oben, 5 × 15 darunter am linken Ende ergibt 2 (wie die Summe der Teile)", () => {
+    const { h, k } = grund();
+    const a = baue(h, k, "werkstatt", { x: 10, y: 27, b: 20, t: 5 });
+    baue(h, k, "werkstatt", { x: 10, y: 32, b: 5, t: 15 });
+    const an = analysiereHof(h, ctx);
+    // quer: Feld 5 × 15 bei (10, 32)? Nein: ab Nordwest liegt bei (10, 27) erst ein längs gelegtes Feld 15 × 5;
+    // im Arm darunter ein quer liegendes 5 × 15. Größter Durchlauf: 2
+    expect(felderImVerbund([{ x: 10, y: 27, b: 20, t: 5 }, { x: 10, y: 32, b: 5, t: 15 }], 5, 15)).toBe(2);
+    expect(an.verbundKapazitaet.get(a.id)).toEqual({ art: "werkstatt", arbeitsplaetze: 2 });
+  });
+
+  it("vier Durchläufe: für ein Rechteck gleich der bisherigen Regel", () => {
+    for (const [b, t] of [[5, 15], [15, 5], [20, 15], [16, 31], [10, 45]]) {
+      const alt = Math.max(Math.floor(b / 5) * Math.floor(t / 15), Math.floor(t / 5) * Math.floor(b / 15));
+      expect(felderImVerbund([{ x: 0, y: 0, b, t }], 5, 15), `${b} × ${t}`).toBeGreaterThanOrEqual(alt);
+    }
+    expect(felderImVerbund([{ x: 0, y: 0, b: 5, t: 15 }], 5, 15)).toBe(1);
+    expect(felderImVerbund([{ x: 0, y: 0, b: 20, t: 15 }], 5, 15)).toBe(4);
+  });
+
+  it("Tankstelle: 2 × 8 neben 2 × 8 ergibt eine Zapfsäule (4 × 8), vorgegebener Stand", () => {
+    const { h } = grund();
+    const a = setze(h, "tankstelle", { x: 40, y: 27, b: 2, t: 8 });
+    setze(h, "tankstelle", { x: 42, y: 27, b: 2, t: 8 });
+    const an = analysiereHof(h, ctx);
+    expect(an.verbundKapazitaet.get(a.id)).toEqual({ art: "tankstelle", zapfsaeulen: 1 });
+    expect(an.summe.zapfsaeulen).toBe(1);
+  });
+});
+
+describe("Mindestmaß im Verbund (A3d-19, Kokos Entscheidung vom 28.11.2026)", () => {
+  it("ein Anbau darf kleiner als das Mindestmaß sein, ein allein stehendes Rechteck nicht", () => {
+    const { h, k } = grund();
+    expect(bauen(h, k, "werkstatt", { x: 10, y: 27, b: 3, t: 15 }, ctx)).toEqual({ ok: false, fehler: "zuKlein" });
+    baue(h, k, "werkstatt", { x: 10, y: 27, b: 7, t: 15 });
+    const anbau = bauen(h, k, "werkstatt", { x: 17, y: 27, b: 3, t: 15 }, ctx);
+    expect(anbau.ok).toBe(true);
+    // 7 × 15 + 3 × 15 = 10 × 15: 2 statt 1 Arbeitsplatz
+    const an = analysiereHof(h, ctx);
+    expect(an.summe.werkstattArbeitsplaetze).toBe(2);
+    // Ecke reicht nicht: ein kleines Rechteck nur an der Ecke ist kein Anbau
+    expect(bauen(h, k, "werkstatt", { x: 20, y: 42, b: 3, t: 3 }, ctx)).toEqual({ ok: false, fehler: "zuKlein" });
+  });
+
+  it("ein Verbund, in den das Mindestmaß nicht passt, ist ein Fehler im Layout", () => {
+    const { h } = grund();
+    const a = setze(h, "werkstatt", { x: 10, y: 27, b: 2, t: 15 });
+    setze(h, "werkstatt", { x: 12, y: 27, b: 2, t: 15 });
+    expect(analysiereHof(h, ctx).fehler).toContainEqual({ code: "verbundZuKlein", bauteil: a.id });
+  });
+
+  it("Teilabriss ist gesperrt, wenn ein Teil unter dem Mindestmaß übrig bliebe", () => {
+    const { h, k } = grund();
+    const gross = baue(h, k, "werkstatt", { x: 10, y: 27, b: 5, t: 15 });
+    const anbau = baue(h, k, "werkstatt", { x: 15, y: 27, b: 3, t: 15 });
+    expect(teilabrissLaesstMindestmass(h, gross.id, ctx)).toBe(false);
+    expect(teilabrissLaesstMindestmass(h, anbau.id, ctx)).toBe(true);
   });
 });

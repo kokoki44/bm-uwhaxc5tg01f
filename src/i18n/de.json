@@ -268,6 +268,8 @@
   "editor.ladeleistungFehler": "Ladeleistung bitte zwischen {min} und {max} kW.",
   "editor.abreissen": "Abreißen (Erstattung {erstattung})",
   "editor.abgerissen": "{name} abgerissen, Erstattung {erstattung}.",
+  "editor.abrissZuKlein": "{name} lässt sich nicht abreißen: Ein verbleibendes Teil wäre kleiner als das Mindestmaß. Bitte zuerst das angebaute Teil abreißen.",
+  "editor.meldung.verbundZuKlein": "In {bauteil} passt das Mindestmaß nicht. Ein angebautes Teil darf kleiner sein, der ganze Verbund muss das Mindestmaß enthalten.",
   "editor.abrissBelegt": "{name} lässt sich nicht abreißen: Ein Bus hätte danach keinen gültigen Platz mehr. Bitte den Bus vorher umsetzen oder verkaufen.",
 
   "menue.titel": "Bereiche",

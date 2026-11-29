@@ -1,5 +1,5 @@
 import { config } from "../config";
-import { analysiereHof, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
+import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
 import {
   abreissen, BAUTEIL_TYPEN, bauen, baukostenEur, groessterJeBauart, mindestmass, passtBus, setzeLadeleistung, zukaufen, zukaufHoechstM, zukaufKostenEur,
   type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext,
@@ -293,6 +293,11 @@ export function oeffneEditor(k: EditorKontext): void {
       // Ein Bauteil, ohne das ein Bus keinen gültigen Platz mehr hätte, bleibt stehen (Annahme A3-22)
       if (!abrissErlaubt(hof, b.id, k.belegung?.() ?? [], k.ctx)) {
         melde(t("editor.abrissBelegt", { name: bezeichnung(b) }));
+        return;
+      }
+      // Ein Teilabriss darf keinen Verbund unter dem Mindestmaß hinterlassen (A3d-19)
+      if (!teilabrissLaesstMindestmass(hof, b.id, k.ctx)) {
+        melde(t("editor.abrissZuKlein", { name: bezeichnung(b) }));
         return;
       }
       const e = abreissen(hof, k.spiel, b.id, cfg);
