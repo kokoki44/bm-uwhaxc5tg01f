@@ -18,13 +18,15 @@ function bus(b: EigenerBus): EigenerBus {
   const zahlen = [b.id, b.baujahr, b.alterBeiKaufJahre, b.kaufzeit, b.kaufpreisEur, b.neupreisKonfigEur, b.laufleistungKm, b.zustand, b.huBis];
   if (!zahlen.every(zahl) || ![b.modellId, b.flottennummer, b.kennzeichen].every(text) || (b.herkunft !== "neu" && b.herkunft !== "gebraucht"))
     throw new FuhrparkLadeFehler(`Bus ungültig: ${JSON.stringify(b)}`);
-  if (!b.platz || (b.platz.art !== "stellplatz" && b.platz.art !== "halle") || !zahl(b.platz.id) || ![b.batterieZustand, b.sitzplaetze, b.stehplaetze].every(zahlOderNull))
-    throw new FuhrparkLadeFehler(`Bus ungültig: ${JSON.stringify(b)}`);
+  const p = b.platz;
+  const platzOk = !!p && zahl(p.id) && (p.art === "stellplatz" || p.art === "halle" || (p.art === "flaeche" && zahl(p.x) && zahl(p.y)));
+  if (!platzOk || ![b.batterieZustand, b.sitzplaetze, b.stehplaetze].every(zahlOderNull)) throw new FuhrparkLadeFehler(`Bus ungültig: ${JSON.stringify(b)}`);
   return {
     id: b.id, modellId: b.modellId, flottennummer: b.flottennummer, kennzeichen: b.kennzeichen, herkunft: b.herkunft, baujahr: b.baujahr,
     alterBeiKaufJahre: b.alterBeiKaufJahre, kaufzeit: b.kaufzeit, kaufpreisEur: b.kaufpreisEur, neupreisKonfigEur: b.neupreisKonfigEur,
     laufleistungKm: b.laufleistungKm, zustand: b.zustand, batterieZustand: b.batterieZustand, huBis: b.huBis, konfig: konfig(b.konfig, `Bus ${b.id}`),
-    sitzplaetze: b.sitzplaetze, stehplaetze: b.stehplaetze, platz: { art: b.platz.art, id: b.platz.id },
+    sitzplaetze: b.sitzplaetze, stehplaetze: b.stehplaetze,
+    platz: p.art === "flaeche" ? { art: "flaeche", id: p.id, x: p.x, y: p.y } : { art: p.art, id: p.id },
   };
 }
 
@@ -65,6 +67,8 @@ export function ladeFuhrpark(json: string | unknown, modellIds?: ReadonlySet<str
   if (new Set(busse.map((b) => b.flottennummer)).size !== busse.length) throw new FuhrparkLadeFehler("Flottennummer doppelt");
   const stellplaetze = busse.filter((b) => b.platz.art === "stellplatz").map((b) => b.platz.id);
   if (new Set(stellplaetze).size !== stellplaetze.length) throw new FuhrparkLadeFehler("Zwei Busse auf demselben Stellplatz");
+  const flaechenPlaetze = busse.flatMap((b) => (b.platz.art === "flaeche" ? [`${b.platz.id}:${b.platz.x}:${b.platz.y}`] : []));
+  if (new Set(flaechenPlaetze).size !== flaechenPlaetze.length) throw new FuhrparkLadeFehler("Zwei Busse auf demselben Flächenplatz");
   if (modellIds) for (const x of [...busse, ...angebote]) if (!modellIds.has(x.modellId)) throw new FuhrparkLadeFehler(`Modell nicht im Katalog: ${x.modellId}`);
   return { version: 1, busse, angebote, naechsteBusId: o.naechsteBusId, naechsteFlottennummer: o.naechsteFlottennummer, naechsteAngebotId: o.naechsteAngebotId };
 }

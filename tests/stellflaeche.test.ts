@@ -5,6 +5,9 @@ import { berechneWege } from "../src/depot/wege";
 import { abreissen, bauen, ladeHof, neuerHof, serialisiereHof, standardFlaeche, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
 import type { Rechteck } from "../src/depot/rechteck";
 import { stellflaechenMuster } from "../src/depot/stellflaeche";
+import { abrissErlaubt, aendereFlaeche, anbauVerschiebtBelegte, freiePlaetze, platzFrei, platzNummer, type Belegung } from "../src/fleet/plaetze";
+import { ladeFuhrpark, serialisiereFuhrpark } from "../src/fleet/speichern";
+import type { Fuhrpark } from "../src/fleet/fuhrpark";
 
 // Etappe 3d: Stellplatzfläche (A3d-7, A3d-9, A3d-9a, A3d-14, A3d-15). Handrechnungen im Test.
 const cfg = config.betriebshof;
@@ -164,5 +167,87 @@ describe("Anbindung und Wege (A3d-10, A3d-16)", () => {
     expect(an.warnungen).toContainEqual({ code: "gasseOhneAnschluss", bauteil: g.id });
     expect(an.fehler).toEqual([]);
     expect(berechneWege(teil.h, an, cfg).flaechenPlaetze.size).toBe(22);
+  });
+});
+
+describe("Platzzuweisung, Umsetzen, Abriss, Änderung (A3d-11 bis A3d-13, A3d-17)", () => {
+  /** Tor, Querweg (y 40 bis 47), Zubringer westlich (x 16 bis 20), Fläche 60 × 40 bei x 20 senkrecht: 34 Plätze. */
+  function hofMitFlaeche(teilen = false) {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 40, b: 196, t: 7 });
+    baue(h, k, "fahrweg", { x: 16, y: 0, b: 4, t: 40 });
+    const a = baue(h, k, "stellflaeche", teilen ? { x: 20, y: 0, b: 30, t: 40 } : { x: 20, y: 0, b: 60, t: 40 }, SOLO_PLATZ);
+    const b = teilen ? baue(h, k, "stellflaeche", { x: 50, y: 0, b: 30, t: 40 }, SOLO_PLATZ) : null;
+    return { h, k, a, b };
+  }
+  const bus = (busId: number, x: number, y: number, id: number): Belegung => ({ busId, platz: { art: "flaeche", id, x, y }, mass: SOLO });
+
+  it("kleinster passender freier Platz: Flächenplatz (46,6 m²) vor Einzelstellplatz (56 m²), dann nach Nummer", () => {
+    const { h, k, a } = hofMitFlaeche();
+    baue(h, k, "stellplatz", { x: 100, y: 26, b: 4, t: 14 });
+    const an = analysiereHof(h, ctx);
+    const frei = freiePlaetze(h, an, [], SOLO, cfg);
+    expect(frei).toHaveLength(35);
+    expect(frei[0]).toMatchObject({ platz: { art: "flaeche", id: a.id, x: 20, y: 0 }, nr: 1 });
+    expect(frei[34].platz.art).toBe("stellplatz");
+    const belegt = [bus(1, 20, 0, a.id)];
+    expect(freiePlaetze(h, an, belegt, SOLO, cfg)[0]).toMatchObject({ nr: 2 });
+    expect(platzNummer(an, { art: "flaeche", id: a.id, x: 20 + 3.45 * 16, y: 17 })).toBe(34);
+    // Umsetzen: auf einen freien Platz ja, auf einen belegten nein
+    expect(platzFrei(h, an, belegt, SOLO, { art: "flaeche", id: a.id, x: 20, y: 17 }, cfg, 2)).toBe(true);
+    expect(platzFrei(h, an, belegt, SOLO, { art: "flaeche", id: a.id, x: 20, y: 0 }, cfg, 2)).toBe(false);
+    // Gelenkbus passt nicht auf Plätze für Solobusse
+    expect(freiePlaetze(h, an, [], { laengeM: 18.1, breiteM: 2.55, bauart: "Gelenk" }, cfg).filter((f) => f.platz.art === "flaeche")).toEqual([]);
+  });
+
+  it("Teilabriss einer verschmolzenen Fläche: gesperrt, wenn ein Bus danach keinen Platz hätte (A3d-13)", () => {
+    const { h, a, b } = hofMitFlaeche(true);
+    // Verbund 60 × 40: Platz 17 liegt bei x 75,2 im Teil b
+    expect(abrissErlaubt(h, b!.id, [bus(1, 20 + 3.45 * 16, 0, a.id)], ctx)).toBe(false);
+    // Bus auf Platz 1 (Ecke 20, 0): Teil a allein hat dort ebenfalls einen Platz, an der Gasse im Süden angeschlossen
+    expect(abrissErlaubt(h, b!.id, [bus(1, 20, 0, a.id)], ctx)).toBe(true);
+  });
+
+  it("Platzgröße oder Aufstellung ändern: gesperrt, wenn ein Bus seinen Platz verlöre, sonst für den ganzen Verbund", () => {
+    const { h, a } = hofMitFlaeche();
+    const laengs = { ...SOLO_PLATZ, aufstellung: "laengs" as const };
+    // Platz 18 (Ecke 20, 17) gibt es längs nicht
+    expect(aendereFlaeche(h, a.id, laengs, [bus(1, 20, 17, a.id)], ctx)).toBe(false);
+    expect(h.bauteile.find((x) => x.id === a.id)!.aufstellung).toBe("senkrecht");
+    expect(aendereFlaeche(h, a.id, laengs, [], ctx)).toBe(true);
+    expect(h.bauteile.find((x) => x.id === a.id)!.aufstellung).toBe("laengs");
+  });
+
+  it("A3d-17: Anbau, der einen belegten Platz verschieben würde, bleibt eigenständig", () => {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 40, b: 196, t: 7 });
+    const a = baue(h, k, "stellflaeche", { x: 20, y: 0, b: 30, t: 40 }, SOLO_PLATZ);
+    // Teil a allein: eine Reihe, Tiefe in x; zweiter Platz bei (20, 3,45)
+    const belegt = [bus(1, 20, 3.45, a.id)];
+    expect(platzFrei(h, analysiereHof(h, ctx), belegt, SOLO, belegt[0].platz, cfg, 1)).toBe(true);
+    const b = baue(h, k, "stellflaeche", { x: 50, y: 0, b: 30, t: 40 }, SOLO_PLATZ);
+    // verschmolzen (60 × 40 senkrecht) gäbe es den Platz bei (20, 3,45) nicht mehr
+    expect(anbauVerschiebtBelegte(h, b.id, belegt, ctx)).toBe(true);
+    b.eigenstaendig = true;
+    const an = analysiereHof(h, ctx);
+    expect(an.verbundVon.get(b.id)!.teile).toEqual([b.id]);
+    expect(an.nichtVerschmolzenGrund.get(b.id)).toBe("belegt");
+    expect(ladeHof(serialisiereHof(h)).bauteile.find((x) => x.id === b.id)!.eigenstaendig).toBe(true);
+    // ohne Busse verschmilzt ein Anbau
+    expect(anbauVerschiebtBelegte(h, b.id, [], ctx)).toBe(false);
+  });
+
+  it("Fuhrpark speichern mit Flächenplatz; zwei Busse auf demselben Flächenplatz werden abgelehnt", () => {
+    const b0 = {
+      id: 1, modellId: "m1", flottennummer: "1", kennzeichen: "SE-A 1", herkunft: "neu" as const, baujahr: 2026, alterBeiKaufJahre: 0, kaufzeit: 0, kaufpreisEur: 1, neupreisKonfigEur: 1,
+      laufleistungKm: 0, zustand: 100, batterieZustand: null, huBis: 0, konfig: { batterieKwh: null, lackierung: "#ffffff", optionen: [] }, sitzplaetze: 30, stehplaetze: 50,
+      platz: { art: "flaeche" as const, id: 7, x: 23.45, y: 0 },
+    };
+    const f: Fuhrpark = { version: 1, busse: [b0], angebote: [], naechsteBusId: 3, naechsteFlottennummer: 3, naechsteAngebotId: 1 };
+    expect(ladeFuhrpark(serialisiereFuhrpark(f))).toEqual(f);
+    const doppelt = { ...f, busse: [b0, { ...b0, id: 2, flottennummer: "2", kennzeichen: "SE-A 2" }] };
+    expect(() => ladeFuhrpark(serialisiereFuhrpark(doppelt))).toThrow(/Flächenplatz/);
   });
 });

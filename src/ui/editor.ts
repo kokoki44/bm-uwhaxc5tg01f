@@ -6,7 +6,7 @@ import {
 } from "../depot/hof";
 import type { Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { abrissErlaubt, umzuegeBeimAbriss, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { abrissErlaubt, anbauVerschiebtBelegte, umzuegeBeimAbriss, type Belegung, type PlatzRef } from "../fleet/plaetze";
 import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
 import { torAnbindung } from "../world/standorte";
@@ -201,7 +201,11 @@ export function oeffneEditor(k: EditorKontext): void {
       melde(t(`editor.baufehler.${e.fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang) }));
       return;
     }
-    melde(t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), true);
+    // Würde der Anbau belegte Plätze verschieben, bleibt das neue Teil eigenständig (A3d-17)
+    if (anbauVerschiebtBelegte(hof, e.bauteil.id, k.belegung?.() ?? [], k.ctx)) {
+      e.bauteil.eigenstaendig = true;
+      melde(`${t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) })} ${t("editor.nichtVerschmolzen.belegt")}`, true);
+    } else melde(t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), true);
     ausgewaehlt = e.bauteil.id;
     aenderung();
   }
@@ -359,14 +363,18 @@ export function oeffneEditor(k: EditorKontext): void {
     // Busse als kleine Rechtecke auf ihren Plätzen (Konzept: Optik), in ihrer Lackierung
     const proHalle = new Map<number, number>();
     for (const bus of k.busse?.() ?? []) {
-      const p = hof.bauteile.find((x) => x.id === bus.platz.id);
+      // Auf einer Stellplatzfläche steht der Bus auf seinem Platz im Muster (A3d-11)
+      const fp = bus.platz;
+      const flaechenPlatz = fp.art === "flaeche" ? [...analyse.flaechen.values()].flatMap((fl) => fl.muster.plaetze).find((pl) => Math.abs(pl.x - fp.x) < 1e-6 && Math.abs(pl.y - fp.y) < 1e-6) : undefined;
+      const p = flaechenPlatz ?? hof.bauteile.find((x) => x.id === bus.platz.id);
       if (!p) continue;
       const hoch = p.t >= p.b;
       const [bw, bh] = hoch ? [bus.breiteM, bus.laengeM] : [bus.laengeM, bus.breiteM];
       let x = p.x + (p.b - bw) / 2, y = p.y + (p.t - bh) / 2;
       if (bus.platz.art === "halle") {
-        const i = proHalle.get(p.id) ?? 0;
-        proHalle.set(p.id, i + 1);
+        const pid = analyse.verbundVon.get(bus.platz.id)?.id ?? bus.platz.id;
+        const i = proHalle.get(pid) ?? 0;
+        proHalle.set(pid, i + 1);
         const schritt = bus.breiteM + cfg.seitenabstandM;
         if (hoch) x = p.x + cfg.seitenabstandM / 2 + i * schritt;
         else y = p.y + cfg.seitenabstandM / 2 + i * schritt;

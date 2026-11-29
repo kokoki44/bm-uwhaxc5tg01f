@@ -1,17 +1,25 @@
 import type { BetriebshofConfig } from "../config";
 import { analysiereHof, hallenPlaetzeImVerbund, type HofAnalyse } from "../depot/analyse";
-import { passtBus, platzbedarf, type Betriebshof, type BusMass, type HofKontext } from "../depot/hof";
+import { passtBus, platzbedarf, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext } from "../depot/hof";
 import { SEITEN, seitenTiefe } from "../depot/rechteck";
 
 /**
  * Platz eines Busses im Betriebshof: ein Stellplatz (ein Bus) oder ein Platz in einer Halle. In der Halle ist `id` ein
  * Teil des Hallen-Verbunds; die Plätze zählen über den ganzen Verbund (A3d-18).
  */
-export interface PlatzRef {
-  art: "stellplatz" | "halle";
-  /** Id des Bauteils. */
-  id: number;
-}
+export type PlatzRef =
+  | {
+      art: "stellplatz" | "halle";
+      /** Id des Bauteils. */
+      id: number;
+    }
+  | {
+      /** Platz auf einer Stellplatzfläche (A3d-11): Teil der Fläche und Nordwestecke des Platzes in Hofmetern. */
+      art: "flaeche";
+      id: number;
+      x: number;
+      y: number;
+    };
 
 export interface Belegung {
   busId: number;
@@ -21,17 +29,21 @@ export interface Belegung {
 
 export interface FreierPlatz {
   platz: PlatzRef;
+  /** Nummer des Platzes auf einer Stellplatzfläche (nur Anzeige, A3d-11). */
+  nr?: number;
   /** Fläche des Platzes in m² (Hallenplatz: Platzbreite des Busses mal Hallentiefe). Bestimmt "kleinster passender Platz". */
   flaecheM2: number;
 }
 
 const gleich = (a: PlatzRef, b: PlatzRef) => a.art === b.art && a.id === b.id;
-/** Gleicher Platz; in der Halle zählt der Verbund (A3d-18). */
-function gleicherPlatz(a: PlatzRef, b: PlatzRef, an: HofAnalyse): boolean {
+/** Gleicher Platz; in der Halle zählt der Verbund (A3d-18), auf der Fläche Verbund und Lage (A3d-11). */
+export function gleicherPlatz(a: PlatzRef, b: PlatzRef, an: HofAnalyse): boolean {
   if (a.art !== b.art) return false;
-  if (a.art !== "halle") return a.id === b.id;
+  if (a.art === "stellplatz") return a.id === b.id;
   const va = an.verbundVon.get(a.id), vb = an.verbundVon.get(b.id);
-  return !!va && va === vb;
+  if (!va || va !== vb) return false;
+  if (a.art === "flaeche" && b.art === "flaeche") return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+  return true;
 }
 
 /** Größte Maße einer Gruppe von Bussen (für die Halle: alle Plätze nebeneinander in der Breite des größten). */
@@ -73,7 +85,52 @@ export function freiePlaetze(hof: Betriebshof, a: HofAnalyse, belegung: Belegung
       out.push({ platz: { art: "halle", id: v.id }, flaecheM2: platzbedarf(bus, cfg).kurz * tiefe });
     }
   }
-  return out.sort((p, q) => p.flaecheM2 - q.flaecheM2 || p.platz.id - q.platz.id);
+  // Plätze auf Stellplatzflächen: erreichbar, frei, Bus passt auf das Platzmaß (A3d-11)
+  for (const fl of a.flaechen.values()) {
+    if (!fl.erreichbar) continue;
+    for (const pl of fl.muster.plaetze) {
+      if (!fl.angeschlossen[pl.gasse] || !passtBus(bus, pl, cfg)) continue;
+      const ref: PlatzRef = { art: "flaeche", id: fl.id, x: pl.x, y: pl.y };
+      if (andere.some((x) => gleicherPlatz(x.platz, ref, a))) continue;
+      out.push({ platz: ref, flaecheM2: pl.b * pl.t, nr: pl.nr });
+    }
+  }
+  // Kleinster passender Platz nach Fläche, dann Bauteil-Id, dann Nummer (A3-20, A3d-12)
+  return out.sort((p, q) => p.flaecheM2 - q.flaecheM2 || p.platz.id - q.platz.id || (p.nr ?? 0) - (q.nr ?? 0));
+}
+
+/** Nummer eines Flächenplatzes (Anzeige), oder null, wenn es ihn im aktuellen Muster nicht gibt. */
+export function platzNummer(a: HofAnalyse, p: PlatzRef): number | null {
+  if (p.art !== "flaeche") return null;
+  const v = a.verbundVon.get(p.id);
+  const fl = v ? a.flaechen.get(v.id) : undefined;
+  return fl?.muster.plaetze.find((pl) => Math.abs(pl.x - p.x) < 1e-6 && Math.abs(pl.y - p.y) < 1e-6)?.nr ?? null;
+}
+
+/**
+ * Würde ein angebautes Teil, das verschmilzt, belegte Plätze verschieben (A3d-17)? Dann bleibt es eigenständig. Prüft
+ * mit dem Hof samt neuem Teil, ob jeder Bus seinen Platz behält.
+ */
+export function anbauVerschiebtBelegte(hof: Betriebshof, neuId: number, belegung: Belegung[], ctx: HofKontext): boolean {
+  if (!belegung.length) return false;
+  const a = analysiereHof(hof, ctx);
+  const v = a.verbundVon.get(neuId);
+  if (!v || v.teile.length < 2) return false;
+  return !alleBusseHabenPlatz(hof, a, belegung, ctx.cfg);
+}
+
+/**
+ * Platzgröße oder Aufstellung einer Stellplatzfläche ändern (für alle Teile ihres Verbunds). Gesperrt, wenn danach ein
+ * Bus keinen gültigen Platz hätte (A3d-13). Liefert true, wenn geändert.
+ */
+export function aendereFlaeche(hof: Betriebshof, bauteilId: number, wahl: FlaechenWahl, belegung: Belegung[], ctx: HofKontext): boolean {
+  const a = analysiereHof(hof, ctx);
+  const v = a.verbundVon.get(bauteilId);
+  if (!v || v.typ !== "stellflaeche") return false;
+  const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? { ...b, ...wahl } : b)) };
+  if (belegung.length && !alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), belegung, ctx.cfg)) return false;
+  for (const b of hof.bauteile) if (v.teile.includes(b.id)) Object.assign(b, wahl);
+  return true;
 }
 
 /** Ist der Platz für diesen Bus frei und passend? */

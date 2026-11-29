@@ -1,5 +1,5 @@
 import { belegung, busMass, busWert, lackiereUm, setzeUm, verkaufserloes } from "../fleet/fuhrpark";
-import { freiePlaetze } from "../fleet/plaetze";
+import { freiePlaetze, gleicherPlatz, type PlatzRef } from "../fleet/plaetze";
 import { linieVonBus } from "../linien/linien";
 import { kaufKontext, verkaufeBus } from "../game/spiel";
 import { t, type TextKey } from "../i18n";
@@ -33,7 +33,7 @@ export function oeffneFahrzeuge(ui: SpielUi): void {
           h("td", { text: String(b.baujahr) }),
           h("td", { text: t("fahrzeuge.zustand", { n: b.zustand }) }),
           h("td", { text: b.konfig.batterieKwh !== null ? t("fahrzeuge.batterie", { kwh: zahl(b.konfig.batterieKwh), n: b.batterieZustand ?? 100 }) : "" }),
-          h("td", { "data-testid": `fahrzeug-platz-${b.id}`, text: platzText(b.platz) }),
+          h("td", { "data-testid": `fahrzeug-platz-${b.id}`, text: platzText(b.platz, kaufKontext(ui.spiel, ui.k).analyse) }),
           h("td", { class: "zahl", text: euroRund(busWert(b, ui.spiel.zeit, k)) }),
         );
       }),
@@ -51,14 +51,16 @@ export function oeffneFahrzeuge(ui: SpielUi): void {
     const m = k.modelle.get(b.modellId)!;
     const kk = kaufKontext(ui.spiel, ui.k);
     const frei = kk.hof && kk.analyse ? freiePlaetze(kk.hof, kk.analyse, belegung(kk.fuhrpark, k.modelle), busMass(m), k.hofCfg, b.id) : [];
-    const ziele = frei.filter((f) => !(f.platz.art === b.platz.art && f.platz.id === b.platz.id));
+    const ziele = frei.filter((f) => !(kk.analyse && gleicherPlatz(f.platz, b.platz, kk.analyse)));
+    // Umsetzen innerhalb einer Fläche und zwischen Flächen über dieselbe Auswahl (A3d-11)
     const umsetzen = h("select", { id: "fahrzeug-umsetzen", "data-testid": "fahrzeug-umsetzen" },
-      h("option", { value: "", text: t("fahrzeuge.umsetzenWaehlen") }), ...ziele.map((f) => h("option", { value: `${f.platz.art}:${f.platz.id}`, text: platzText(f.platz) })));
+      h("option", { value: "", text: t("fahrzeuge.umsetzenWaehlen") }), ...ziele.map((f) => h("option", { value: JSON.stringify(f.platz), text: platzText(f.platz, kk.analyse) })));
     umsetzen.addEventListener("change", () => {
       if (!umsetzen.value) return;
-      const [art, id] = umsetzen.value.split(":");
-      const ok = setzeUm(kaufKontext(ui.spiel, ui.k), b.id, { art: art as "stellplatz" | "halle", id: Number(id) });
-      melde(ok ? t("fahrzeuge.umgesetzt", { platz: platzText(b.platz) }) : t("fahrzeuge.umsetzenFehler"), ok);
+      const ziel = JSON.parse(umsetzen.value) as PlatzRef;
+      const k2 = kaufKontext(ui.spiel, ui.k);
+      const ok = setzeUm(k2, b.id, ziel);
+      melde(ok ? t("fahrzeuge.umgesetzt", { platz: platzText(b.platz, k2.analyse) }) : t("fahrzeuge.umsetzenFehler"), ok);
       zeichne();
     });
     const farbe = h("input", { id: "fahrzeug-farbe", type: "color", value: b.konfig.lackierung, "data-testid": "fahrzeug-farbe" });

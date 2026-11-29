@@ -1,3 +1,5 @@
+import type { HofAnalyse } from "../depot/analyse";
+import { platzNummer, type PlatzRef } from "../fleet/plaetze";
 import { addDays } from "../calendar/civil";
 import type { Bus } from "../catalog/katalog";
 import {
@@ -15,7 +17,11 @@ import { oeffneFenster } from "./windows";
 type Reiter = "neu" | "gebraucht";
 
 /** Text zu einem Platz im Hof. */
-export const platzText = (p: { art: "stellplatz" | "halle"; id: number }) => t(p.art === "halle" ? "platz.halle" : "platz.stellplatz", { nr: p.id });
+/** Text zu einem Platz; auf einer Stellplatzfläche mit der Platznummer aus der Analyse des Hofs (A3d-11). */
+export function platzText(p: PlatzRef, a?: HofAnalyse | null): string {
+  if (p.art === "flaeche") return t("platz.flaeche", { flaeche: p.id, nr: (a && platzNummer(a, p)) ?? "?" });
+  return t(p.art === "halle" ? "platz.halle" : "platz.stellplatz", { nr: p.id });
+}
 
 /** Meldung zu einem Kauffehler. */
 export const kaufFehlerText = (f: string) => t(`markt.fehler.${f}` as TextKey);
@@ -169,7 +175,7 @@ function neukauf(ui: SpielUi): { el: HTMLElement } {
       }
       ui.kontoGeaendert();
       meldung.className = "erfolg";
-      meldung.textContent = t("markt.gekauft", { nr: e.bus.flottennummer, kennzeichen: e.bus.kennzeichen, platz: platzText(e.bus.platz), preis: euro(e.bus.kaufpreisEur) });
+      meldung.textContent = t("markt.gekauft", { nr: e.bus.flottennummer, kennzeichen: e.bus.kennzeichen, platz: platzText(e.bus.platz, kaufKontext(ui.spiel, ui.k).analyse), preis: euro(e.bus.kaufpreisEur) });
     });
 
     detail.replaceChildren(
@@ -234,7 +240,7 @@ function gebrauchtmarkt(ui: SpielUi): { el: HTMLElement; zeichne(): void } {
           const e = kaufeGebraucht(kaufKontext(ui.spiel, ui.k), a.id);
           meldung.className = e.ok ? "erfolg" : "meldung";
           meldung.textContent = e.ok
-            ? t("markt.gekauft", { nr: e.bus.flottennummer, kennzeichen: e.bus.kennzeichen, platz: platzText(e.bus.platz), preis: euro(e.bus.kaufpreisEur) })
+            ? t("markt.gekauft", { nr: e.bus.flottennummer, kennzeichen: e.bus.kennzeichen, platz: platzText(e.bus.platz, kaufKontext(ui.spiel, ui.k).analyse), preis: euro(e.bus.kaufpreisEur) })
             : kaufFehlerText(e.fehler);
           if (e.ok) ui.kontoGeaendert();
           zeichne();

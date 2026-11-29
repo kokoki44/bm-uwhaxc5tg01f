@@ -5,7 +5,7 @@ import {
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
 import { stellflaechenMuster, type Aufstellung, type FlaechenMuster } from "./stellflaeche";
-import { bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
+import { beruehrenSich, bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
 
@@ -85,8 +85,10 @@ export interface HofAnalyse {
   /** Bauteil-Verbünde (A3d-1); jedes Bauteil gehört zu genau einem, Einzelrechtecke zu einem Verbund aus einem Teil. */
   verbuende: Verbund[];
   verbundVon: Map<number, Verbund>;
-  /** Stellplatzflächen, die sich berühren, aber nicht verschmolzen sind (A3d-9a). */
+  /** Stellplatzflächen, die sich berühren, aber nicht verschmolzen sind, weil sie kein Rechteck bilden oder weniger Plätze hätten (A3d-9a). */
   nichtVerschmolzen: number[];
+  /** Grund je Teil, das ein gleichartiges Teil berührt, aber nicht verschmolzen ist (Hinweis im Editor). */
+  nichtVerschmolzenGrund: Map<number, "form" | "einstellungen" | "belegt">;
   /** Stellplatzflächen je Verbund-Id (A3d-10). */
   flaechen: Map<number, FlaechenInfo>;
   /** Kapazität je Verbund (Schlüssel: Verbund-Id) nach der Grundregel A3d-3. */
@@ -155,7 +157,8 @@ export function hallenPlaetzeImVerbund(teile: Bauteil[], zugang: Map<number, Kon
 
 /** Stellplatzflächen verschmelzen nur bei gleicher Platzgröße und Aufstellung (A3d-9a); andere Typen immer. */
 const gleicheFlaeche = (a: Bauteil, b: Bauteil) =>
-  a.typ !== "stellflaeche" || (a.platzKurzM === b.platzKurzM && a.platzLangM === b.platzLangM && a.aufstellung === b.aufstellung);
+  !a.eigenstaendig && !b.eigenstaendig &&
+  (a.typ !== "stellflaeche" || (a.platzKurzM === b.platzKurzM && a.platzLangM === b.platzLangM && a.aufstellung === b.aufstellung));
 
 /**
  * Bilden Stellplatzflächen einen Verbund? Nur wenn die Teile zusammen genau ein Rechteck bilden (A3d-9a) und das Muster
@@ -582,6 +585,15 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   }
   // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden über die ganze Gassenbreite ein
   // erreichbares Tor oder ein Fahrweg liegt. Plätze an angeschlossenen Gassen sind erreichbar.
+  // Gründe für "nicht verschmolzen" (Hinweis im Editor): eigenständig (A3d-17), andere Einstellungen, Form oder Plätze (A3d-9a)
+  const nichtVerschmolzenGrund = new Map<number, "form" | "einstellungen" | "belegt">();
+  for (const id of nichtVerschmolzen) nichtVerschmolzenGrund.set(id, "form");
+  for (const a of alle)
+    for (const b of alle) {
+      if (a.id >= b.id || !beruehrenSich(a, b, cfg) || verbundVon.get(a.id) === verbundVon.get(b.id)) continue;
+      const grund = a.eigenstaendig || b.eigenstaendig ? "belegt" : "einstellungen";
+      for (const x of [a, b]) if (!nichtVerschmolzenGrund.has(x.id) && (grund === "einstellungen" || x.eigenstaendig)) nichtVerschmolzenGrund.set(x.id, grund);
+    }
   const flaechen = new Map<number, FlaechenInfo>();
   for (const v of verbuende) {
     if (v.typ !== "stellflaeche") continue;
@@ -693,7 +705,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   if (!alle.some((b) => b.typ === "werkstatt" && verbunden.has(b.id))) fehltFuerBetrieb.push("werkstatt");
   if (!alle.some((b) => b.typ === "buero" && verbunden.has(b.id))) fehltFuerBetrieb.push("buero");
   const gueltig = fehler.length === 0;
-  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, flaechen, verbundKapazitaet, summe };
+  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, nichtVerschmolzenGrund, flaechen, verbundKapazitaet, summe };
 }
 
 /** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze je Verbund.) */

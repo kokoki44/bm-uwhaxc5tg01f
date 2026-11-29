@@ -291,6 +291,10 @@
 
   "platz.stellplatz": "Stellplatz Nr. {nr}",
   "platz.halle": "Halle Nr. {nr}",
+  "editor.nichtVerschmolzen.belegt": "Nicht verschmolzen: Sonst würden belegte Plätze ihre Lage ändern.",
+  "editor.nichtVerschmolzen.form": "Nicht verschmolzen: Die Flächen bilden zusammen kein Rechteck oder hätten zusammen weniger Plätze.",
+  "editor.nichtVerschmolzen.einstellungen": "Nicht verschmolzen: Platzgröße oder Aufstellung sind verschieden.",
+  "platz.flaeche": "Stellplatzfläche Nr. {flaeche}, Platz {nr}",
 
   "markt.titel": "Fahrzeugmarkt",
   "markt.reiter.neu": "Neukauf",

@@ -31,6 +31,8 @@ export interface Bauteil extends Rechteck {
   platzKurzM?: number;
   platzLangM?: number;
   aufstellung?: Aufstellung;
+  /** Angebautes Teil, das nicht verschmilzt, weil sich sonst belegte Plätze verschieben würden (A3d-17). */
+  eigenstaendig?: boolean;
 }
 
 /** Einstellungen einer Stellplatzfläche beim Bau. */
@@ -275,6 +277,7 @@ export function ladeHof(json: string | unknown): Betriebshof {
       id: b.id, typ: b.typ, x: b.x, y: b.y, b: b.b, t: b.t,
       ...(b.ladeleistungKw !== undefined ? { ladeleistungKw: b.ladeleistungKw } : {}),
       ...(b.typ === "stellflaeche" ? { platzKurzM: b.platzKurzM, platzLangM: b.platzLangM, aufstellung: b.aufstellung } : {}),
+      ...(b.eigenstaendig ? { eigenstaendig: true } : {}),
     })),
     naechsteId: o.naechsteId,
   };
