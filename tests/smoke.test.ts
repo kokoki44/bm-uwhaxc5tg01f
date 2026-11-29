@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ladeKatalog } from "../src/catalog/katalog";
 import { analysiereHof } from "../src/depot/analyse";
-import { busMasseAusKatalog, ladeHof, neuerHof, serialisiereHof, type HofKontext } from "../src/depot/hof";
+import { bauen, busMasseAusKatalog, ladeHof, neuerHof, platzbedarf, serialisiereHof, zukaufen, type HofKontext } from "../src/depot/hof";
+import { platzNummer } from "../src/fleet/plaetze";
 import { kaufeStartgrundstueck } from "../src/world/standorte";
 import { BEISPIEL_B, BEISPIEL_T, baueBeispiel } from "./helpers/beispiel-hof";
 import { jetztCivil } from "../src/calendar/civil";
@@ -15,7 +16,7 @@ import { istFreigeschaltet } from "../src/world/unlock";
 import { buildWorld, type World } from "../src/world/world";
 import { ladeNorderstedt, netzSperren } from "./helpers/norderstedt";
 import { ladeOptionen } from "../src/catalog/optionen";
-import { kaufeNeu, kreisVon, marktOptionen, standardKonfig } from "../src/fleet/fuhrpark";
+import { kaufeNeu, kreisVon, marktOptionen, setzeUm, standardKonfig } from "../src/fleet/fuhrpark";
 import { ladeFuhrpark, serialisiereFuhrpark } from "../src/fleet/speichern";
 import { fortschreiben, kaufKontext, starteMarkt, type SpielKontext } from "../src/game/spiel";
 import { ladePersonal, schreibeAus, serialisierePersonal, sichtbareBewerber, stelleEin } from "../src/personal/personal";
@@ -123,6 +124,46 @@ const schritte: { name: string; seit: string; run?: (c: Ctx) => Promise<void> | 
       expect(spiel.kontostandEur).toBe(vorher - m.neupreis_eur!);
       expect(e.bus.kennzeichen.startsWith("SE-")).toBe(true);
       expect(spiel.fuhrpark.busse).toHaveLength(1);
+    },
+  },
+  {
+    name: "Stellplatzfläche bauen (Grundstück erweitern, Zubringer, Fläche nach dem längsten Bus, Anbindung, Bus umsetzen)",
+    seit: "3d",
+    run: (c) => {
+      const spiel = c.spiel!;
+      const hof = spiel.betriebshof!;
+      const ctx = c.k!.hof;
+      // Grundstück um 6 m nach Süden erweitern (50 × 6 m zu 152 €/m²), Zubringer vom Osttor nach Süden (4 × 23 m),
+      // Fläche 37 × 18 m im freien Streifen südlich von Waschanlage und Räumen, Fahrgasse grenzt im Osten an den Zubringer
+      expect(hof.grundstueck.preisEurM2).toBe(152);
+      expect(zukaufen(hof, spiel, "s", 6, config.grundstueck)).toEqual({ ok: true, kostenEur: 45600 });
+      expect(bauen(hof, spiel, "fahrweg", { x: 46, y: 23, b: 4, t: 23 }, ctx)).toMatchObject({ ok: true, kostenEur: 11040 });
+      const bus = spiel.fuhrpark.busse[0];
+      const m = c.k!.markt.modelle.get(bus.modellId)!;
+      // Platzgröße nach dem längsten Bus im Fuhrpark (MAN Lions City 12: 3,45 × 13,7 m)
+      const p = platzbedarf({ laengeM: m.laenge_mm! / 1000, breiteM: m.breite_mm! / 1000 }, config.betriebshof);
+      expect(p.kurz).toBeCloseTo(3.45, 9);
+      expect(p.lang).toBeCloseTo(13.7, 9);
+      const vorher = spiel.kontostandEur;
+      const e = bauen(hof, spiel, "stellflaeche", { x: 9, y: 28, b: 37, t: 18 }, ctx, { platzKurzM: p.kurz, platzLangM: p.lang, aufstellung: "senkrecht" });
+      expect(e.ok).toBe(true);
+      if (!e.ok) return;
+      // 666 m² zu 120 €/m²
+      expect(e.kostenEur).toBe(79920);
+      expect(spiel.kontostandEur).toBe(vorher - 79920);
+      const a = analysiereHof(hof, ctx);
+      expect(a.gueltig).toBe(true);
+      expect(a.betriebsbereit).toBe(true);
+      // eine Reihe (13,7 + 3,5 m ≤ 18 m), ⌊37 / 3,45⌋ = 10 Plätze, alle über die Fahrgasse erreichbar
+      expect(a.flaechen.get(e.bauteil.id)).toMatchObject({ erreichbar: 10 });
+      expect(a.summe.flaechenplaetze).toBe(10);
+      // Bus auf Platz 1 der Fläche umsetzen
+      const kk = kaufKontext(spiel, c.k!);
+      const ziel = { art: "flaeche" as const, id: e.bauteil.id, x: 9, y: 28 };
+      expect(setzeUm(kk, bus.id, ziel)).toBe(true);
+      expect(platzNummer(a, spiel.fuhrpark.busse[0].platz)).toBe(1);
+      expect(ladeHof(serialisiereHof(hof))).toEqual(hof);
+      expect(ladeFuhrpark(serialisiereFuhrpark(spiel.fuhrpark))).toEqual(spiel.fuhrpark);
     },
   },
   {
