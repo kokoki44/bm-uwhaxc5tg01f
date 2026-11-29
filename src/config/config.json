@@ -147,7 +147,8 @@
       "ladeplatz": { "minA": 0, "minB": 0, "nachBus": true, "kostenEurM2": 1200, "farbe": "#8cc084" },
       "toilette": { "minA": 2, "minB": 2, "kostenEurM2": 2400, "farbe": "#b39ddb" },
       "kueche": { "minA": 3, "minB": 3, "kostenEurM2": 2400, "farbe": "#c5a3d9" },
-      "pausenraum": { "minA": 4, "minB": 4, "kostenEurM2": 2400, "farbe": "#a58bc9" }
+      "pausenraum": { "minA": 4, "minB": 4, "kostenEurM2": 2400, "farbe": "#a58bc9" },
+      "stellflaeche": { "minA": 0, "minB": 0, "nachBus": true, "kostenEurM2": 120, "farbe": "#a9c4dc" }
     }
   },
   "setup": {
@@ -158,7 +159,7 @@
     "firmenfarbeStandard": "#0b6e4f"
   },
   "storage": {
-    "saveVersion": 3,
+    "saveVersion": 4,
     "databaseName": "busmanager",
     "indexedDbStore": "spielstaende",
     "autosaveSlot": "autosave",

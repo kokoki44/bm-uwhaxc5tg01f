@@ -4,7 +4,8 @@ import {
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
-import { bildeVerbuende, type Verbund } from "./verbund";
+import { stellflaechenMuster, type Aufstellung } from "./stellflaeche";
+import { bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
 
@@ -30,12 +31,15 @@ export type Kapazitaet =
   | { art: "buero" }
   | { art: "toilette"; toiletten: number; beschaeftigte: number }
   | { art: "kueche"; plaetze: number }
-  | { art: "pausenraum"; plaetze: number };
+  | { art: "pausenraum"; plaetze: number }
+  | { art: "stellflaeche"; plaetze: number; platzKurzM: number; platzLangM: number; aufstellung: Aufstellung };
 
 export interface HofSumme {
   stellplaetze: number;
   hallenplaetze: number;
-  /** Stellplätze plus Hallenplätze (für den kleinsten Bus): begrenzt den Fuhrpark. */
+  /** Plätze auf Stellplatzflächen (Etappe 3d). */
+  flaechenplaetze: number;
+  /** Stellplätze, Hallenplätze (für den kleinsten Bus) und Plätze auf Stellplatzflächen: begrenzt den Fuhrpark. */
   abstellplaetze: number;
   werkstattArbeitsplaetze: number;
   zapfsaeulen: number;
@@ -67,6 +71,8 @@ export interface HofAnalyse {
   /** Bauteil-Verbünde (A3d-1); jedes Bauteil gehört zu genau einem, Einzelrechtecke zu einem Verbund aus einem Teil. */
   verbuende: Verbund[];
   verbundVon: Map<number, Verbund>;
+  /** Stellplatzflächen, die sich berühren, aber nicht verschmolzen sind (A3d-9a). */
+  nichtVerschmolzen: number[];
   /** Kapazität je Verbund (Schlüssel: Verbund-Id) nach der Grundregel A3d-3. */
   verbundKapazitaet: Map<number, Kapazitaet>;
   summe: HofSumme;
@@ -129,6 +135,22 @@ export function verbundHallenPlaetze(teile: Bauteil[], zugang: Map<number, Konta
 export function hallenPlaetzeImVerbund(teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number {
   const summe = teile.reduce((n, b) => n + hallenPlaetze(b, zugang.get(b.id) ?? [], bus, cfg), 0);
   return teile.length < 2 ? summe : Math.max(summe, verbundHallenPlaetze(teile, zugang, bus, cfg));
+}
+
+/** Stellplatzflächen verschmelzen nur bei gleicher Platzgröße und Aufstellung (A3d-9a); andere Typen immer. */
+const gleicheFlaeche = (a: Bauteil, b: Bauteil) =>
+  a.typ !== "stellflaeche" || (a.platzKurzM === b.platzKurzM && a.platzLangM === b.platzLangM && a.aufstellung === b.aufstellung);
+
+/**
+ * Bilden Stellplatzflächen einen Verbund? Nur wenn die Teile zusammen genau ein Rechteck bilden (A3d-9a) und das Muster
+ * über das ganze Rechteck mindestens so viele Plätze hat wie die Teile einzeln (A3d-3: die Kapazität sinkt nie).
+ */
+function flaechenGruppeOk(g: Bauteil[], cfg: BetriebshofConfig): boolean {
+  if (g[0].typ !== "stellflaeche") return true;
+  if (!bildenRechteck(g)) return false;
+  const ganz = stellflaechenMuster(umriss(g), g[0].platzKurzM!, g[0].platzLangM!, g[0].aufstellung!, cfg.stellflaeche.gassenbreiteM).plaetze.length;
+  const einzeln = g.reduce((n, b) => n + stellflaechenMuster(b, b.platzKurzM!, b.platzLangM!, b.aufstellung!, cfg.stellflaeche.gassenbreiteM).plaetze.length, 0);
+  return ganz >= einzeln;
 }
 
 /** Wie viele volle Felder a × b passen in das Rechteck (beide Ausrichtungen geprüft)? */
@@ -239,7 +261,15 @@ export function kapazitaetVon(b: Bauteil, zugang: Kontakt[], ctx: HofKontext): K
     case "kueche":
     case "pausenraum":
       return raumKapazitaet(b.typ, flaeche, cfg);
+    case "stellflaeche":
+      return flaechenKapazitaet(b, b, cfg);
   }
+}
+
+/** Kapazität einer Stellplatzfläche: Plätze nach dem Muster (A3d-9) über das Rechteck r mit den Einstellungen von e. */
+export function flaechenKapazitaet(r: Rechteck, e: Bauteil, cfg: BetriebshofConfig): Kapazitaet {
+  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
+  return { art: "stellflaeche", plaetze: m.plaetze.length, platzKurzM: e.platzKurzM!, platzLangM: e.platzLangM!, aufstellung: e.aufstellung! };
 }
 
 /** Kapazität von Lager und Räumen nach der Fläche (A2-18, A2-19); für einen Verbund die Gesamtfläche (A3d-6). */
@@ -284,6 +314,8 @@ export function summeDerTeile(kaps: Kapazitaet[]): Kapazitaet {
       return { art: "kueche", plaetze: sum("plaetze") };
     case "pausenraum":
       return { art: "pausenraum", plaetze: sum("plaetze") };
+    case "stellflaeche":
+      return { ...k0, plaetze: sum("plaetze") };
     default:
       return k0;
   }
@@ -318,6 +350,7 @@ export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKonte
     const n = felderImVerbund(teile, bt.feldA!, bt.feldB!);
     return typ === "werkstatt" ? { art: "werkstatt", arbeitsplaetze: n } : { art: "tankstelle", zapfsaeulen: n };
   }
+  if (typ === "stellflaeche") return flaechenKapazitaet(umriss(teile), teile[0], ctx.cfg);
   if (typ === "halle") {
     const jeBauart: Record<string, number> = {};
     for (const [k, m] of Object.entries(groessterJeBauart(ctx.busse))) jeBauart[k] = verbundHallenPlaetze(teile, zugang, m, ctx.cfg);
@@ -507,7 +540,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
 
   const verbunden = new Set<number>(erreichbar);
   const klein = kleinsterBus(ctx.busse);
-  const { verbuende, von: verbundVon } = bildeVerbuende(alle, cfg);
+  const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche, (g) => flaechenGruppeOk(g, cfg));
   for (const b of alle) {
     const zug = zugang.get(b.id) ?? [];
     if (BUSPLATZ.includes(b.typ)) {
@@ -546,7 +579,8 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     }
   }
   for (const b of alle) {
-    if (verbunden.has(b.id) || BUSPLATZ.includes(b.typ) || b.typ === "halle" || (b.typ === "tor" && !torSeite.has(b.id))) continue;
+    // Stellplatzflächen prüfen ihre Anbindung selbst (A3d-10)
+    if (verbunden.has(b.id) || BUSPLATZ.includes(b.typ) || b.typ === "halle" || b.typ === "stellflaeche" || (b.typ === "tor" && !torSeite.has(b.id))) continue;
     fehler.push({ code: "nichtVerbunden", bauteil: b.id });
   }
 
@@ -577,12 +611,13 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
     const mitVerbindung = teile.filter((b) => verbunden.has(b.id));
     const summeTeile = summeDerTeile((mitVerbindung.length ? mitVerbindung : teile).map((b) => kapazitaet.get(b.id)!));
-    const ganz = mitVerbindung.length === teile.length ? verbundRechnung(v.typ, teile, ctx, zugang) : null;
+    // Teilweise verbundene Verbünde zählen nur ihre verbundenen Teile; ganz verbundene oder ganz unverbundene rechnen über den Verbund
+    const ganz = mitVerbindung.length === teile.length || mitVerbindung.length === 0 ? verbundRechnung(v.typ, teile, ctx, zugang) : null;
     verbundKapazitaet.set(v.id, ganz ? groessere(ganz, summeTeile) : summeTeile);
   }
 
   const summe: HofSumme = {
-    stellplaetze: 0, hallenplaetze: 0, abstellplaetze: 0, werkstattArbeitsplaetze: 0, zapfsaeulen: 0, ladepunkte: 0,
+    stellplaetze: 0, hallenplaetze: 0, flaechenplaetze: 0, abstellplaetze: 0, werkstattArbeitsplaetze: 0, zapfsaeulen: 0, ladepunkte: 0,
     waschBusseJeStunde: 0, lagereinheiten: 0, toilettenBeschaeftigte: 0, kuechenPlaetze: 0, pausenPlaetze: 0,
   };
   for (const v of verbuende) {
@@ -590,6 +625,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const k = verbundKapazitaet.get(v.id)!;
     if (k.art === "stellplatz") summe.stellplaetze++;
     else if (k.art === "halle") summe.hallenplaetze += k.plaetze;
+    else if (k.art === "stellflaeche") summe.flaechenplaetze += k.plaetze;
     else if (k.art === "werkstatt") summe.werkstattArbeitsplaetze += k.arbeitsplaetze;
     else if (k.art === "tankstelle") summe.zapfsaeulen += k.zapfsaeulen;
     else if (k.art === "ladeplatz") summe.ladepunkte++;
@@ -599,7 +635,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     else if (k.art === "kueche") summe.kuechenPlaetze += k.plaetze;
     else if (k.art === "pausenraum") summe.pausenPlaetze += k.plaetze;
   }
-  summe.abstellplaetze = summe.stellplaetze + summe.hallenplaetze;
+  summe.abstellplaetze = summe.stellplaetze + summe.hallenplaetze + summe.flaechenplaetze;
 
   // Ein Verbund, in den das Mindestmaß seines Typs nicht passt, macht das Layout ungültig (A3d-19)
   for (const v of verbuende) {
@@ -614,7 +650,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   if (!alle.some((b) => b.typ === "werkstatt" && verbunden.has(b.id))) fehltFuerBetrieb.push("werkstatt");
   if (!alle.some((b) => b.typ === "buero" && verbunden.has(b.id))) fehltFuerBetrieb.push("buero");
   const gueltig = fehler.length === 0;
-  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, verbundKapazitaet, summe };
+  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, verbundKapazitaet, summe };
 }
 
 /** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze je Verbund.) */

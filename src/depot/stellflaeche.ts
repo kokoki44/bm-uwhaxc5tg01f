@@ -1,0 +1,67 @@
+import type { Rechteck, Seite } from "./rechteck";
+
+/** Aufstellung der Busse auf einer Stellplatzfläche, bezogen auf die lange Seite der Fläche (A3d-9). */
+export type Aufstellung = "senkrecht" | "laengs";
+
+export interface FlaechenPlatz extends Rechteck {
+  /** Anzeige: zeilenweise ab Nordwest, ab 1 (A3d-11). */
+  nr: number;
+  /** Gasse, an der die Stirnseite des Platzes liegt (Index in `gassen`), und die Seite des Platzes zur Gasse. */
+  gasse: number;
+  stirn: Seite;
+}
+
+export interface FlaechenMuster {
+  plaetze: FlaechenPlatz[];
+  /** Fahrgassen, jeweils über die ganze Länge der Fläche (von Rand zu Rand). */
+  gassen: Rechteck[];
+  /** Flächen ohne Platz und ohne Gasse. */
+  ungenutzt: Rechteck[];
+}
+
+const EPS = 1e-9;
+
+/**
+ * Muster einer Stellplatzfläche (A3d-9): Busse "senkrecht" oder "längs" zur langen Seite der Fläche, Gassen quer zu den
+ * Bussen. Ab Nordwest Doppelreihen (Reihe, Gasse, Reihe), danach eine einzelne Reihe mit Gasse nur, wenn die Resttiefe
+ * mindestens Platzlänge + Gasse ist. Plätze je Reihe = ⌊Gassenlänge / Platzbreite⌋. Deterministisch.
+ * Bei quadratischen Flächen gilt die Seite in x-Richtung als lange Seite.
+ */
+export function stellflaechenMuster(r: Rechteck, platzKurzM: number, platzLangM: number, aufstellung: Aufstellung, gasseM: number): FlaechenMuster {
+  const langInX = r.b >= r.t;
+  // Busse längs zur langen Seite: Busachse entlang der langen Seite, die Tiefe (Stapelrichtung) ist die lange Seite
+  const tiefeInX = aufstellung === "laengs" ? langInX : !langInX;
+  const D = tiefeInX ? r.b : r.t, V = tiefeInX ? r.t : r.b;
+  const L = platzLangM, K = platzKurzM, G = gasseM;
+  // Bänder entlang der Tiefe u: Reihe oder Gasse; Reihen merken sich die Lage ihrer Gasse (vor oder hinter ihnen)
+  const baender: { art: "reihe" | "gasse"; u: number; tiefe: number; gasseNach?: "plus" | "minus"; gasse?: number }[] = [];
+  let u = 0, gassen = 0;
+  while (u + 2 * L + G <= D + EPS) {
+    baender.push({ art: "reihe", u, tiefe: L, gasseNach: "plus", gasse: gassen });
+    baender.push({ art: "gasse", u: u + L, tiefe: G, gasse: gassen });
+    baender.push({ art: "reihe", u: u + L + G, tiefe: L, gasseNach: "minus", gasse: gassen });
+    gassen++;
+    u += 2 * L + G;
+  }
+  if (u + L + G <= D + EPS) {
+    baender.push({ art: "reihe", u, tiefe: L, gasseNach: "plus", gasse: gassen });
+    baender.push({ art: "gasse", u: u + L, tiefe: G, gasse: gassen });
+    gassen++;
+    u += L + G;
+  }
+  const n = Math.floor(V / K + EPS);
+  const rechteck = (u0: number, tu: number, v0: number, tv: number): Rechteck =>
+    tiefeInX ? { x: r.x + u0, y: r.y + v0, b: tu, t: tv } : { x: r.x + v0, y: r.y + u0, b: tv, t: tu };
+  const gassenR: Rechteck[] = baender.filter((b) => b.art === "gasse").map((b) => rechteck(b.u, b.tiefe, 0, V));
+  const plaetze: Omit<FlaechenPlatz, "nr">[] = [];
+  const ungenutzt: Rechteck[] = [];
+  for (const b of baender) {
+    if (b.art !== "reihe") continue;
+    const stirn: Seite = tiefeInX ? (b.gasseNach === "plus" ? "o" : "w") : b.gasseNach === "plus" ? "s" : "n";
+    for (let j = 0; j < n; j++) plaetze.push({ ...rechteck(b.u, L, j * K, K), gasse: b.gasse!, stirn });
+    if (V - n * K > EPS) ungenutzt.push(rechteck(b.u, L, n * K, V - n * K));
+  }
+  if (D - u > EPS) ungenutzt.push(rechteck(u, D - u, 0, V));
+  plaetze.sort((p, q) => p.y - q.y || p.x - q.x);
+  return { plaetze: plaetze.map((p, i) => ({ ...p, nr: i + 1 })), gassen: gassenR, ungenutzt };
+}

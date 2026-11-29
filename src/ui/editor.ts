@@ -66,6 +66,7 @@ export function kapazitaetText(k: Kapazitaet): string {
     case "toilette": return t("kap.toilette", { n: k.toiletten, personen: k.beschaeftigte });
     case "kueche": return t("kap.kueche", { n: k.plaetze });
     case "pausenraum": return t("kap.pausenraum", { n: k.plaetze });
+    case "stellflaeche": return t("kap.stellflaeche", { n: k.plaetze, kurz: zahl(k.platzKurzM), lang: zahl(k.platzLangM), aufstellung: t(`aufstellung.${k.aufstellung}`) });
   }
 }
 

@@ -383,7 +383,7 @@ export function validateConfig(c: unknown): Config {
   if (!(b.verbundKontaktMinM > 0) || !Array.isArray(b.verbundTypen) || b.verbundTypen.some((x) => ["tor", "fahrweg", "stellplatz", "ladeplatz"].includes(x))) bad("betriebshof.verbund");
   const sf = b.stellflaeche;
   if (!sf || !(sf.gassenbreiteM > 0) || !(sf.standardBus?.laengeM > 0) || !(sf.standardBus?.breiteM > 0)) bad("betriebshof.stellflaeche");
-  for (const typ of ["tor", "fahrweg", "stellplatz", "halle", "werkstatt", "waschanlage", "lager", "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum"]) {
+  for (const typ of ["tor", "fahrweg", "stellplatz", "halle", "werkstatt", "waschanlage", "lager", "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum", "stellflaeche"]) {
     const bt = b.bauteile?.[typ];
     if (!bt || !(bt.kostenEurM2 >= 0) || !/^#[0-9a-f]{6}$/i.test(bt.farbe) || (!bt.nachBus && !(bt.minA > 0 && bt.minB >= bt.minA))) bad(`betriebshof.bauteile.${typ}`);
   }

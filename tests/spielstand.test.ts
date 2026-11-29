@@ -13,6 +13,7 @@ import { SaveVersionError, type SaveStore } from "../src/storage/types";
 import { DienstLadeFehler, ladeDienstplan } from "../src/dienste/dienste";
 import { neuerDienstplan } from "../src/dienste/typen";
 import type { World } from "../src/world/world";
+import { analysiereHof } from "../src/depot/analyse";
 import { geradenNetz, halt } from "./helpers/linien-netz";
 
 const L = config.linien;
@@ -71,7 +72,8 @@ describe.each(stores)("Spielstand speichern und laden (%s)", (_n, make) => {
     await store.init();
     await store.save("autosave", spielstandDaten(s));
     const rec = await store.load("autosave");
-    expect(rec?.version).toBe(3);
+    expect(rec?.version).toBe(config.storage.saveVersion);
+    expect(config.storage.saveVersion).toBe(4);
     const geladen = ladeSpielstand(rec!, new Set(["m1"]));
     expect(geladen).toEqual(s);
     expect(geladen.dienste.dienste[0].stuecke[0].fahrten).toHaveLength(2);
@@ -112,6 +114,39 @@ describe.each(stores)("Spielstand speichern und laden (%s)", (_n, make) => {
     const geladen = ladeSpielstand(rec!, new Set(["m1"]));
     expect(geladen.dienste).toEqual(neuerDienstplan());
     expect(geladen.netz).toEqual(s.netz);
+  });
+
+  it("Migration: ein Stand der Etappe 3c-1 (Version 3, Betriebshof Version 1) lädt unverändert, berührende Rechtecke werden zum Verbund (A3d-14)", async () => {
+    const db = new DatabaseSync(":memory:");
+    const name = "migration3-" + Math.random();
+    const s = spielMitLinie();
+    const hof31 = {
+      version: 1,
+      grundstueck: { standortId: 1, standortName: "Alt", ursprung: [10, 53.7], flaeche: { x: 0, y: 0, b: 60, t: 50 }, preisEurM2: 200, kaufpreisEur: 600000 },
+      bauteile: [
+        { id: 1, typ: "tor", x: 0, y: 20, b: 4, t: 7 },
+        { id: 2, typ: "fahrweg", x: 4, y: 20, b: 56, t: 7 },
+        { id: 3, typ: "pausenraum", x: 10, y: 27, b: 4, t: 4 },
+        { id: 4, typ: "pausenraum", x: 14, y: 27, b: 4, t: 4 },
+      ],
+      naechsteId: 5,
+    };
+    const v3 = { ...spielstandDaten(s), betriebshof: JSON.stringify(hof31) };
+    const alt = make(3, db, name);
+    await alt.init();
+    await alt.save("autosave", v3);
+    const neu = make(config.storage.saveVersion, db, name);
+    await neu.init();
+    const rec = await neu.load("autosave");
+    expect(rec?.version).toBe(3);
+    const geladen = ladeSpielstand(rec!, new Set(["m1"]));
+    expect(geladen.betriebshof!.version).toBe(2);
+    expect(geladen.betriebshof!.bauteile).toEqual(hof31.bauteile);
+    const an = analysiereHof(geladen.betriebshof!, { cfg: config.betriebshof, busse: [{ laengeM: 12, breiteM: 2.55 }] });
+    // zwei Pausenräume 4 × 4: einzeln 10 + 10, als Verbund 26 Plätze
+    expect(an.summe.pausenPlaetze).toBe(26);
+    expect(geladen.netz).toEqual(s.netz);
+    expect(geladen.dienste).toEqual(s.dienste);
   });
 
   it("ein Stand mit neuerer Version wird abgelehnt", async () => {

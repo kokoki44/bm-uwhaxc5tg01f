@@ -2,11 +2,12 @@ import type { Bus } from "../catalog/katalog";
 import type { BetriebshofConfig, GrundstueckConfig } from "../config";
 import type { LonLat } from "../world/geo";
 import { enthaelt, flaecheM2, kontakt, kurzLang, ueberlappt, type Rechteck, type Seite } from "./rechteck";
+import type { Aufstellung } from "./stellflaeche";
 
 /** Alle Bauteile der Bauteiltabelle im Konzept. Alle sind von Anfang an baubar. */
 export const BAUTEIL_TYPEN = [
   "tor", "fahrweg", "stellplatz", "halle", "werkstatt", "waschanlage", "lager",
-  "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum",
+  "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum", "stellflaeche",
 ] as const;
 export type BauteilTyp = (typeof BAUTEIL_TYPEN)[number];
 
@@ -26,6 +27,23 @@ export interface Bauteil extends Rechteck {
   typ: BauteilTyp;
   /** Nur beim Ladeplatz: vom Spieler eingestellte Ladeleistung. */
   ladeleistungKw?: number;
+  /** Nur bei der Stellplatzfläche (A3d-7, A3d-9): Platzmaß (Breite und Länge inklusive Seitenabstand und Rangierraum) und Aufstellung. */
+  platzKurzM?: number;
+  platzLangM?: number;
+  aufstellung?: Aufstellung;
+}
+
+/** Einstellungen einer Stellplatzfläche beim Bau. */
+export interface FlaechenWahl {
+  platzKurzM: number;
+  platzLangM: number;
+  aufstellung: Aufstellung;
+}
+
+/** Standard bei leerem Fuhrpark (A3d-7): Platzmaß des Standardbusses aus der Konfiguration, Aufstellung senkrecht. */
+export function standardFlaeche(cfg: BetriebshofConfig): FlaechenWahl {
+  const p = platzbedarf(cfg.stellflaeche.standardBus, cfg);
+  return { platzKurzM: p.kurz, platzLangM: p.lang, aufstellung: "senkrecht" };
 }
 
 export interface Grundstueck {
@@ -40,8 +58,9 @@ export interface Grundstueck {
   kaufpreisEur: number;
 }
 
+/** Version 2 (Etappe 3d): Stellplatzfläche mit Platzmaß und Aufstellung. Version 1 lädt unverändert. */
 export interface Betriebshof {
-  version: 1;
+  version: 1 | 2;
   grundstueck: Grundstueck;
   bauteile: Bauteil[];
   naechsteId: number;
@@ -116,7 +135,7 @@ export function baukostenEur(typ: BauteilTyp, r: { b: number; t: number }, cfg: 
 }
 
 export function neuerHof(g: Grundstueck): Betriebshof {
-  return { version: 1, grundstueck: g, bauteile: [], naechsteId: 1 };
+  return { version: 2, grundstueck: g, bauteile: [], naechsteId: 1 };
 }
 
 export type BauFehler = "ungueltigeMasse" | "zuKlein" | "ausserhalb" | "ueberlappung" | "geldFehlt";
@@ -147,13 +166,14 @@ export function istAnbau(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: Ho
 export type BauErgebnis = { ok: true; bauteil: Bauteil; kostenEur: number } | { ok: false; fehler: BauFehler };
 
 /** Baut ein Bauteil sofort (keine Bauzeit) und bucht die Kosten ab. */
-export function bauen(hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechteck, ctx: HofKontext): BauErgebnis {
+export function bauen(hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, flaeche?: FlaechenWahl): BauErgebnis {
   const f = pruefeLage(hof, typ, r, ctx);
   if (f) return { ok: false, fehler: f };
   const kostenEur = baukostenEur(typ, r, ctx.cfg);
   if (kasse.kontostandEur < kostenEur) return { ok: false, fehler: "geldFehlt" };
   const bauteil: Bauteil = { id: hof.naechsteId++, typ, x: r.x, y: r.y, b: r.b, t: r.t };
   if (typ === "ladeplatz") bauteil.ladeleistungKw = ctx.cfg.ladeleistungKw.standard;
+  if (typ === "stellflaeche") Object.assign(bauteil, flaeche ?? standardFlaeche(ctx.cfg));
   hof.bauteile.push(bauteil);
   kasse.kontostandEur = cent(kasse.kontostandEur - kostenEur);
   return { ok: true, bauteil, kostenEur };
@@ -236,19 +256,26 @@ export function ladeHof(json: string | unknown): Betriebshof {
   const o = (typeof json === "string" ? JSON.parse(json) : json) as Betriebshof;
   const zahl = (v: unknown) => typeof v === "number" && Number.isFinite(v);
   const rechteck = (r: Rechteck | undefined) => !!r && zahl(r.x) && zahl(r.y) && zahl(r.b) && zahl(r.t);
-  if (o?.version !== 1) throw new HofLadeFehler(`Unbekannte Version des Betriebshofs: ${String(o?.version)}`);
+  // Version 1 (bis Etappe 3c-1) hat keine Stellplatzflächen und lädt unverändert (A3d-14)
+  if (o?.version !== 1 && o?.version !== 2) throw new HofLadeFehler(`Unbekannte Version des Betriebshofs: ${String(o?.version)}`);
   const g = o.grundstueck;
   if (!g || !rechteck(g.flaeche) || !zahl(g.preisEurM2) || !zahl(g.kaufpreisEur) || !Array.isArray(g.ursprung)) throw new HofLadeFehler("Grundstück fehlt oder ist unvollständig");
   if (!Array.isArray(o.bauteile) || !zahl(o.naechsteId)) throw new HofLadeFehler("Bauteile fehlen");
   const ids = new Set<number>();
   for (const b of o.bauteile) {
     if (!rechteck(b) || !BAUTEIL_TYPEN.includes(b.typ) || !zahl(b.id) || ids.has(b.id) || b.id >= o.naechsteId) throw new HofLadeFehler(`Bauteil ungültig: ${JSON.stringify(b)}`);
+    if (b.typ === "stellflaeche" && (!(zahl(b.platzKurzM) && b.platzKurzM! > 0) || !(zahl(b.platzLangM) && b.platzLangM! > 0) || !(b.aufstellung === "senkrecht" || b.aufstellung === "laengs")))
+      throw new HofLadeFehler(`Stellplatzfläche ungültig: ${JSON.stringify(b)}`);
     ids.add(b.id);
   }
   return {
-    version: 1,
+    version: 2,
     grundstueck: { standortId: g.standortId, standortName: g.standortName, ursprung: [g.ursprung[0], g.ursprung[1]], flaeche: { ...g.flaeche }, preisEurM2: g.preisEurM2, kaufpreisEur: g.kaufpreisEur },
-    bauteile: o.bauteile.map((b) => ({ id: b.id, typ: b.typ, x: b.x, y: b.y, b: b.b, t: b.t, ...(b.ladeleistungKw !== undefined ? { ladeleistungKw: b.ladeleistungKw } : {}) })),
+    bauteile: o.bauteile.map((b) => ({
+      id: b.id, typ: b.typ, x: b.x, y: b.y, b: b.b, t: b.t,
+      ...(b.ladeleistungKw !== undefined ? { ladeleistungKw: b.ladeleistungKw } : {}),
+      ...(b.typ === "stellflaeche" ? { platzKurzM: b.platzKurzM, platzLangM: b.platzLangM, aufstellung: b.aufstellung } : {}),
+    })),
     naechsteId: o.naechsteId,
   };
 }
