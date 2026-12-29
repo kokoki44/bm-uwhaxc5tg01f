@@ -405,6 +405,149 @@ describe("Betriebshof: Layout-Gültigkeit", () => {
     });
   });
 
+  describe("Fahrweg endet an der Fuge zweier aneinanderstoßender Fahrflächen (Annahme A2-35)", () => {
+    const warnt = (h: Betriebshof, code: string, id: number) => analysiereHof(h, ctx).warnungen.some((w) => w.code === code && w.bauteil === id);
+    /** Querweg y 20 bis 24 aus zwei Teilen mit der Fuge bei x, darunter ein Stich x 22 bis 26 nach Süden. */
+    function mitFuge(fuge: number, stichZuerst: boolean, platz = true) {
+      const h = hof(), k = kasse();
+      const baueStich = () => baue(h, k, "fahrweg", { x: 22, y: 24, b: 4, t: 20 });
+      baue(h, k, "tor", { x: 0, y: 20, b: 4, t: 4 });
+      const vorab = stichZuerst ? baueStich() : null;
+      const west = baue(h, k, "fahrweg", { x: 4, y: 20, b: fuge - 4, t: 4 });
+      const ost = baue(h, k, "fahrweg", { x: fuge, y: 20, b: 44 - fuge, t: 4 });
+      const stich = vorab ?? baueStich();
+      const p = platz ? baue(h, k, "stellplatz", { x: 26, y: 30, b: 14, t: 4 }) : null;
+      return { h, k, west, ost, stich, p };
+    }
+    /** Dasselbe mit einem durchgehenden Querweg: so lang darf der Weg höchstens sein. */
+    function ohneFuge() {
+      const h = hof(), k = kasse();
+      baue(h, k, "tor", { x: 0, y: 20, b: 4, t: 4 });
+      baue(h, k, "fahrweg", { x: 4, y: 20, b: 40, t: 4 });
+      baue(h, k, "fahrweg", { x: 22, y: 24, b: 4, t: 20 });
+      const p = baue(h, k, "stellplatz", { x: 26, y: 30, b: 14, t: 4 });
+      return berechneWege(h, analysiereHof(h, ctx), cfg).je.get(p.id)!.laengeM;
+    }
+
+    it("2 + 2 m, 1 + 3 m und 3 + 1 m: verbunden, der Weg ist so lang wie ohne Fuge, egal was zuerst gebaut wurde", () => {
+      for (const fuge of [24, 23, 25])
+        for (const zuerst of [true, false]) {
+          const { h, stich, p } = mitFuge(fuge, zuerst);
+          const a = analysiereHof(h, ctx);
+          expect(a.fehler, `Fuge ${fuge}`).toEqual([]);
+          expect(a.verbunden.has(stich.id)).toBe(true);
+          // im Netz genau eine Verbindung, sonst entstünde ein Kreis aus drei Fahrwegen
+          expect(a.fahrNachbarn.get(stich.id)).toHaveLength(1);
+          expect(berechneWege(h, a, cfg).je.get(p!.id)!.laengeM).toBeCloseTo(ohneFuge(), 9);
+        }
+    });
+
+    it("kein Teil des Querwegs gilt als Sackgasse, der leere Stich hinter der Fuge weiter", () => {
+      for (const fuge of [24, 23, 25]) {
+        const { h, west, ost, stich } = mitFuge(fuge, false, false);
+        expect(warnt(h, "sackgasse", west.id)).toBe(false);
+        expect(warnt(h, "sackgasse", ost.id)).toBe(false);
+        expect(warnt(h, "sackgasse", stich.id)).toBe(true);
+      }
+    });
+
+    it("der Stich mit Stellplatz hat weiter keine Wendemöglichkeit", () => {
+      for (const fuge of [24, 23, 25]) {
+        const { h, stich } = mitFuge(fuge, false);
+        expect(warnt(h, "keineWendemoeglichkeit", stich.id)).toBe(true);
+      }
+    });
+
+    it("das Tor kann einer der beiden Partner sein", () => {
+      for (const x of [1, 2, 3]) {
+        const h = hof(), k = kasse();
+        baue(h, k, "tor", { x: 0, y: 20, b: 4, t: 4 });
+        baue(h, k, "fahrweg", { x: 4, y: 20, b: 20, t: 4 });
+        baue(h, k, "fahrweg", { x, y: 24, b: 4, t: 20 });
+        const p = baue(h, k, "stellplatz", { x: x + 4, y: 30, b: 14, t: 4 });
+        const a = analysiereHof(h, ctx);
+        expect(a.fehler).toEqual([]);
+        expect(berechneWege(h, a, cfg).je.get(p.id)!.laengeM).toBeLessThan(25);
+      }
+    });
+
+    it("auch ein Tor, das selbst an der Fuge zweier Fahrwege endet, ist mit ihnen verbunden", () => {
+      for (const fuge of [21, 22, 23]) {
+        const h = hof(), k = kasse();
+        const tor = baue(h, k, "tor", { x: 0, y: 20, b: 4, t: 4 });
+        const nord = baue(h, k, "fahrweg", { x: 4, y: 6, b: 4, t: fuge - 6 });
+        const sued = baue(h, k, "fahrweg", { x: 4, y: fuge, b: 4, t: 40 - fuge });
+        const p1 = baue(h, k, "stellplatz", { x: 8, y: 8, b: 14, t: 4 }), p2 = baue(h, k, "stellplatz", { x: 8, y: 32, b: 14, t: 4 });
+        const a = analysiereHof(h, ctx);
+        expect(a.fehler, `Fuge ${fuge}`).toEqual([]);
+        expect([nord, sued].every((b) => a.verbunden.has(b.id))).toBe(true);
+        expect(a.fahrNachbarn.get(tor.id)).toHaveLength(1);
+        const w = berechneWege(h, a, cfg).je;
+        // beide Wege direkt vom Tor aus, ohne Umweg über den jeweils anderen Fahrweg
+        for (const p of [p1, p2]) expect(w.get(p.id)!.laengeM).toBeLessThan(25);
+      }
+    });
+
+    /** Querweg mit Fuge, Stellplatz am Ostteil, Stich auf eine Wendefläche. Das Tor liegt am Querweg oder hinter der Wendefläche. */
+    function mitWendeflaeche(teile: [number, number][], tor: Rechteck, wende = true) {
+      const h = hof(100, 65), k = kasse();
+      baue(h, k, "tor", tor);
+      const quer = teile.map(([x, bis]) => baue(h, k, "fahrweg", { x, y: 20, b: bis - x, t: 4 }));
+      baue(h, k, "fahrweg", { x: 22, y: 24, b: 4, t: 10 });
+      if (wende) baue(h, k, "fahrweg", { x: 10, y: 34, b: 27, t: 27 });
+      baue(h, k, "stellplatz", { x: 30, y: 6, b: 4, t: 14 });
+      const a = analysiereHof(h, ctx);
+      expect(a.gueltig).toBe(true);
+      return a.warnungen.some((w) => w.code === "keineWendemoeglichkeit" && w.bauteil === quer[quer.length - 1].id);
+    }
+    const TOR_WEST = { x: 0, y: 20, b: 4, t: 4 }, TOR_SUED = { x: 20, y: 61, b: 4, t: 4 };
+
+    it("Wendefläche hinter der Fuge gilt für beide Teile des Querwegs, wie bei einem durchgehenden Querweg", () => {
+      expect(mitWendeflaeche([[4, 44]], TOR_WEST)).toBe(false);
+      for (const fuge of [23, 24, 25]) {
+        expect(mitWendeflaeche([[4, fuge], [fuge, 44]], TOR_WEST), `Fuge ${fuge}`).toBe(false);
+        // ohne Wendefläche bleibt die Warnung
+        expect(mitWendeflaeche([[4, fuge], [fuge, 44]], TOR_WEST, false)).toBe(true);
+      }
+    });
+
+    it("eine Wendefläche zwischen Tor und Fuge hilft den Teilen des Querwegs nicht, wie bei einem durchgehenden Querweg", () => {
+      expect(mitWendeflaeche([[4, 44]], TOR_SUED)).toBe(true);
+      for (const fuge of [23, 24, 25]) expect(mitWendeflaeche([[4, fuge], [fuge, 44]], TOR_SUED), `Fuge ${fuge}`).toBe(true);
+    });
+
+    it("zwei Fahrwege mit einer Lücke dazwischen zählen nicht zusammen", () => {
+      const h = hof(), k = kasse();
+      baue(h, k, "tor", { x: 0, y: 20, b: 4, t: 4 });
+      baue(h, k, "fahrweg", { x: 4, y: 20, b: 18, t: 4 }); // bis x 22
+      baue(h, k, "fahrweg", { x: 4, y: 16, b: 40, t: 4 }); // verbindet beide
+      baue(h, k, "fahrweg", { x: 25, y: 20, b: 19, t: 4 }); // ab x 25
+      const stich = baue(h, k, "fahrweg", { x: 20, y: 24, b: 7, t: 20 }); // 2 m links, 2 m rechts
+      expect(analysiereHof(h, ctx).fehler).toContainEqual({ code: "nichtVerbunden", bauteil: stich.id });
+    });
+
+    it("ein Ring, der über eine Fuge schließt, ist ein Rundweg; ein Stich davor bleibt ohne Wendemöglichkeit", () => {
+      for (const fuge of [62, 61, 63]) {
+        const h = hof(100, 60), k = kasse();
+        baue(h, k, "tor", { x: 0, y: 20, b: 4, t: 7 });
+        const sued = baue(h, k, "fahrweg", { x: 4, y: 20, b: 60, t: 7 });
+        baue(h, k, "fahrweg", { x: 4, y: 0, b: fuge - 4, t: 7 });
+        baue(h, k, "fahrweg", { x: fuge, y: 0, b: 20, t: 7 }); // steht östlich über den Ring hinaus
+        baue(h, k, "fahrweg", { x: 4, y: 7, b: 7, t: 13 });
+        const ost = baue(h, k, "fahrweg", { x: 60, y: 7, b: 4, t: 13 }); // endet im Norden an der Fuge
+        baue(h, k, "stellplatz", { x: 15, y: 7, b: 4, t: 13 });
+        baue(h, k, "stellplatz", { x: 46, y: 10, b: 14, t: 4 });
+        const a = analysiereHof(h, ctx);
+        expect(a.gueltig).toBe(true);
+        expect(a.warnungen, `Fuge ${fuge}`).toEqual([]);
+        expect([warnt(h, "keineWendemoeglichkeit", sued.id), warnt(h, "keineWendemoeglichkeit", ost.id)]).toEqual([false, false]);
+        const stich = baue(h, k, "fahrweg", { x: 30, y: 27, b: 7, t: 30 });
+        baue(h, k, "stellplatz", { x: 37, y: 40, b: 14, t: 4 });
+        expect(warnt(h, "keineWendemoeglichkeit", stich.id)).toBe(true);
+      }
+    });
+  });
+
   it("für den Betrieb nötig sind Tor, Stellplatz, Werkstatt und Büro", () => {
     const h = hof();
     const k = kasse();
@@ -526,22 +669,38 @@ describe("Betriebshof: Wege im Hof", () => {
   });
 
   it("Regression: der Weg nutzt keine Durchgänge, die schmaler als die kleinste Zufahrt sind", () => {
-    // Gegenbeispiel der unabhängigen Prüfung: Fahrweg D berührt Tor und A nur auf 1 m und 3 m,
-    // er ist nur über A, B und C verbunden. Vorher lief der Weg direkt durch den schmalen Durchgang (64,5 m).
+    // Gegenbeispiel der unabhängigen Prüfung (Etappe 2): Fahrweg D berührt A nur auf 3 m und ist nur über A, B und C
+    // verbunden. Aufbau geändert nach Kokos Entscheidung "Fuge zählt immer" (A2-35): Im alten Aufbau lagen Tor und A
+    // zusammen auf 4 m an D, das ist jetzt eine Verbindung (nächster Test). Hier bleibt nur der schmale Durchgang.
     const h = hof(60, 60);
     const k = kasse();
-    baue(h, k, "tor", { x: 0, y: 0, b: 4, t: 4 });
-    baue(h, k, "fahrweg", { x: 4, y: 0, b: 50, t: 4 }); // A
-    baue(h, k, "fahrweg", { x: 54, y: 0, b: 4, t: 40 }); // B
+    baue(h, k, "tor", { x: 4, y: 0, b: 4, t: 4 });
+    const oben = baue(h, k, "fahrweg", { x: 4, y: 4, b: 50, t: 4 }); // A
+    baue(h, k, "fahrweg", { x: 54, y: 4, b: 4, t: 36 }); // B
     baue(h, k, "fahrweg", { x: 7, y: 40, b: 51, t: 4 }); // C
-    baue(h, k, "fahrweg", { x: 3, y: 4, b: 4, t: 40 }); // D
+    const d = baue(h, k, "fahrweg", { x: 3, y: 8, b: 4, t: 36 }); // D
     const p = baue(h, k, "stellplatz", { x: 20, y: 44, b: 4, t: 14 });
     const a = analysiereHof(h, ctx);
     expect(a.gueltig).toBe(true);
+    expect(a.fahrNachbarn.get(d.id)).not.toContain(oben.id);
     const w = berechneWege(h, a, cfg).je.get(p.id)!;
     expect(w.laengeM).toBeGreaterThan(120);
-    // jeder Schritt des Weges bleibt in einer Fahrfläche oder wechselt über eine breite Verbindung
-    expect(w.punkte.every(([x, y]) => x < 4 || y < 4 || x >= 54 || (y >= 40 && x >= 7) || y >= 44)).toBe(true);
+    // jeder Schritt des Weges bleibt in einer Fahrfläche oder wechselt über eine breite Verbindung (nie durch D)
+    expect(w.punkte.every(([x, y]) => y < 8 || x >= 54 || (y >= 40 && x >= 7))).toBe(true);
+  });
+
+  it("Fuge zwischen Tor und Fahrweg (A2-35): 1 m am Tor und 3 m am Fahrweg sind zusammen breit genug, der Weg ist 64,5 m lang", () => {
+    const h = hof(60, 60);
+    const k = kasse();
+    baue(h, k, "tor", { x: 0, y: 0, b: 4, t: 4 });
+    baue(h, k, "fahrweg", { x: 4, y: 0, b: 50, t: 4 });
+    baue(h, k, "fahrweg", { x: 54, y: 0, b: 4, t: 40 });
+    baue(h, k, "fahrweg", { x: 7, y: 40, b: 51, t: 4 });
+    baue(h, k, "fahrweg", { x: 3, y: 4, b: 4, t: 40 });
+    const p = baue(h, k, "stellplatz", { x: 20, y: 44, b: 4, t: 14 });
+    const a = analysiereHof(h, ctx);
+    expect(a.gueltig).toBe(true);
+    expect(berechneWege(h, a, cfg).je.get(p.id)!.laengeM).toBeCloseTo(64.485, 3);
   });
 
   it("Pauschalwerte für hohen Zeitraffer: mittlere Fahrzeit je Ziel", () => {

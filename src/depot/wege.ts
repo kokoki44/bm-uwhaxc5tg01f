@@ -85,6 +85,8 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
   // Übergang zwischen zwei Fahrflächen nur, wenn sie breit genug verbunden sind (wie in der Prüfung des Layouts)
   const verbundenPaar = new Set<string>();
   for (const [id, ns] of a.fahrNachbarn) for (const n of ns) verbundenPaar.add(`${id},${n}`);
+  // An einer Fuge geht der Übergang zu beiden Fahrflächen (A2-35)
+  for (const x of a.fahrFugen) verbundenPaar.add(`${x.id},${x.partner}`).add(`${x.partner},${x.id}`);
   // Angeschlossene Gassen der Stellplatzflächen sind befahrbar (A3d-16): Zellen, deren Mitte in der Gasse liegt; eigene
   // Kennungen oberhalb aller Bauteil-Ids, Übergang nur zu den Fahrflächen, an denen die Gasse hängt
   const gassenZellen = new Map<string, number>();

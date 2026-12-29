@@ -65,6 +65,13 @@ export interface HofSumme {
   pausenPlaetze: number;
 }
 
+/** Eine Fahrfläche endet an der Fuge zweier aneinanderstoßender Fahrflächen (A2-35): verbunden mit `haupt`, `partner` ist die zweite. */
+export interface Fuge {
+  id: number;
+  haupt: number;
+  partner: number;
+}
+
 export interface HofAnalyse {
   gueltig: boolean;
   betriebsbereit: boolean;
@@ -80,6 +87,8 @@ export interface HofAnalyse {
   torSeite: Map<number, Seite>;
   /** Fahrflächen, die breit genug miteinander verbunden sind (mindestens die kleinste Zufahrtsbreite). */
   fahrNachbarn: Map<number, number[]>;
+  /** Fahrflächen, die an der Fuge zweier anderer enden (A2-35): Verbunden sind sie mit einer, die zweite steht hier. */
+  fahrFugen: Fuge[];
   /** Kapazität je einzelnem Rechteck (wie vor dem Verbund). */
   kapazitaet: Map<number, Kapazitaet>;
   /** Bauteil-Verbünde (A3d-1); jedes Bauteil gehört zu genau einem, Einzelrechtecke zu einem Verbund aus einem Teil. */
@@ -470,10 +479,12 @@ export function umschliessendeFahrflaechen(fahr: Bauteil[], flaeche: Rechteck): 
  * Kontakt. Ein Fahrweg hat eine Wendemöglichkeit, wenn er auf einem Rundweg liegt, der eine Fläche umschließt, oder auf
  * einer Durchfahrt zwischen zwei Toren, deren Torseiten mindestens wendeflaecheMinM auseinander liegen, oder wenn hinter
  * ihm, vom nächsten Tor aus gesehen, eine Wendefläche (beide Seiten mindestens wendeflaecheMinM), ein solcher Rundweg oder
- * eine solche Durchfahrt liegt. Er selbst zählt dabei mit.
+ * eine solche Durchfahrt liegt. Er selbst zählt dabei mit. Endet eine Fahrfläche an einer Fuge (A2-35), liegt sie auch
+ * hinter dem zweiten Partner, solange auf ihrer Seite kein Tor liegt: wie bei einem durchgehenden Fahrweg.
  */
 export function ohneWendemoeglichkeit(
   fahr: Bauteil[], nachbarn: Map<number, number[]>, torSeite: Map<number, Seite>, flaeche: Rechteck, cfg: BetriebshofConfig,
+  fugen: readonly Fuge[] = [],
 ): number[] {
   const ids = new Set(fahr.map((d) => d.id));
   const adj = new Map<number, number[]>();
@@ -525,10 +536,46 @@ export function ohneWendemoeglichkeit(
     if (d.typ !== "fahrweg" || rundweg.has(d.id) || !dist.has(d.id)) continue;
     // Vorgänger in Richtung des nächsten Tors; dahinter liegt alles, was ohne ihn erreichbar ist
     const vor = adj.get(d.id)!.find((y) => dist.get(y) === dist.get(d.id)! - 1);
-    const hinter = bfs([d.id], vor).dist;
-    if (![...hinter.keys()].some((x) => wende.has(x) || rundweg.has(x))) out.push(d.id);
+    const hinter = [...bfs([d.id], vor).dist.keys()];
+    for (const x of fugen) {
+      if (x.partner !== d.id) continue;
+      const jenseits = [...bfs([x.id], x.haupt).dist.keys()];
+      if (!jenseits.some((y) => torSeite.has(y))) hinter.push(...jenseits);
+    }
+    if (!hinter.some((x) => wende.has(x) || rundweg.has(x))) out.push(d.id);
   }
   return out;
+}
+
+/**
+ * Fugen (A2-35): Reicht an einer Seite einer Fahrfläche kein einzelner Kontakt, decken dort aber zwei miteinander
+ * verbundene, aneinanderstoßende Fahrflächen zusammen mindestens die kleinste Zufahrtsbreite, ist sie verbunden. In
+ * `nachbarn` kommt nur die Verbindung mit dem größeren Kontakt (bei Gleichstand kleinere Id), sonst entstünde ein Kreis
+ * aus drei Fahrflächen, und Sackgassen und Wendemöglichkeit würden falsch beurteilt. Die zweite steht im Ergebnis.
+ */
+function verbindeFugen(fahr: readonly Bauteil[], nachbarn: Map<number, number[]>, minM: number): Fuge[] {
+  const reicht = (k: Kontakt | null) => !!k && k.bis - k.von >= minM - EPS;
+  const fugen: Fuge[] = [];
+  for (const d of fahr) {
+    const an = fahr.filter((x) => x.id !== d.id).map((x) => ({ x, k: kontakt(d, x) })).filter((p): p is { x: Bauteil; k: Kontakt } => !!p.k);
+    for (const s of SEITEN) {
+      const seite = an.filter((p) => p.k.seite === s).sort((p, q) => p.k.von - q.k.von);
+      if (seite.some((p) => reicht(p.k))) continue;
+      for (let i = 0; i + 1 < seite.length; i++) {
+        const p = seite[i], q = seite[i + 1];
+        if (Math.abs(p.k.bis - q.k.von) > EPS || q.k.bis - p.k.von < minM - EPS || !reicht(kontakt(p.x, q.x))) continue;
+        const lp = p.k.bis - p.k.von, lq = q.k.bis - q.k.von;
+        const pZuerst = Math.abs(lp - lq) > EPS ? lp > lq : p.x.id < q.x.id;
+        const [haupt, zweite] = pZuerst ? [p.x.id, q.x.id] : [q.x.id, p.x.id];
+        if (!nachbarn.get(d.id)!.includes(haupt)) {
+          nachbarn.get(d.id)!.push(haupt);
+          nachbarn.get(haupt)!.push(d.id);
+        }
+        fugen.push({ id: d.id, haupt, partner: zweite });
+      }
+    }
+  }
+  return fugen;
 }
 
 /**
@@ -562,6 +609,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
         nachbarn.get(b.id)!.push(a.id);
       }
     }
+  const fahrFugen = verbindeFugen(fahr, nachbarn, cfg.zufahrtMinM);
   // Ein Layout ist ein zusammenhängendes Netz: mehrere Tore sind erlaubt, aber nur im selben Netz.
   // Gemeldet wird jedes Netz außer dem größten (meiste Fahrflächen), jeweils an seinem ersten Tor.
   const netze: { tor: number; groesse: number }[] = [];
@@ -661,13 +709,13 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     fehler.push({ code: "nichtVerbunden", bauteil: b.id });
   }
 
-  // Sackgassen: Fahrweg mit höchstens einem Anschluss, an dem nichts liegt
+  // Sackgassen: Fahrweg mit höchstens einem Anschluss, an dem nichts liegt; auch eine Fahrfläche an der Fuge liegt an ihm (A2-35)
   for (const d of fahrErreichbar) {
-    if (d.typ !== "fahrweg" || nachbarn.get(d.id)!.filter((n) => erreichbar.has(n)).length > 1) continue;
+    if (d.typ !== "fahrweg" || fahrFugen.some((x) => x.partner === d.id) || nachbarn.get(d.id)!.filter((n) => erreichbar.has(n)).length > 1) continue;
     const genutzt = alle.some((b) => !BEFAHRBAR.includes(b.typ) && kontakt(b, d));
     if (!genutzt) warnungen.push({ code: "sackgasse", bauteil: d.id });
   }
-  for (const id of ohneWendemoeglichkeit(fahrErreichbar, nachbarn, torSeite, f, cfg)) {
+  for (const id of ohneWendemoeglichkeit(fahrErreichbar, nachbarn, torSeite, f, cfg, fahrFugen)) {
     const d = fahrErreichbar.find((x) => x.id === id)!;
     // Nur Fahrwege, an denen Bus-Plätze liegen (Stellplätze, Ladeplätze, Hallen mit Zufahrt über diesen Weg)
     const mitPlaetzen = [...flaechen.values()].some((fl) => fl.anschlussAn.some((an) => an.includes(id))) || alle.some((b) => {
@@ -727,7 +775,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   if (!alle.some((b) => b.typ === "werkstatt" && verbunden.has(b.id))) fehltFuerBetrieb.push("werkstatt");
   if (!alle.some((b) => b.typ === "buero" && verbunden.has(b.id))) fehltFuerBetrieb.push("buero");
   const gueltig = fehler.length === 0;
-  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, nichtVerschmolzenGrund, flaechen, verbundKapazitaet, summe };
+  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, fahrFugen, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, nichtVerschmolzenGrund, flaechen, verbundKapazitaet, summe };
 }
 
 /** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze je Verbund.) */

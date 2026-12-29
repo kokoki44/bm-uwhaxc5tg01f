@@ -241,6 +241,7 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Regressionstest:
 
 1. Schutz belegter Plätze beim Bau jedes Bauteils und beim Abriss eines unbeteiligten Teils (A3d-17). Vorher konnte ein neuer Fahrweg Flächen verschmelzen lassen, sodass ein Bus seinen Platz verlor, und der Abriss des leeren dritten Teils einer L-Form war gesperrt.
 2. Fehler 1: Eine Gasse, die an der Fuge zweier aneinanderstoßender Fahrwege endet, ist angeschlossen (A3d-10, A3d-16), Wege und Wendewarnung kennen beide Fahrwege. Vorher waren es im gemeldeten Fall 0 statt 11 Plätze. Der Schutz belegter Plätze läuft auch nach dem Laden, weil alte Flächen dadurch neu verschmelzen können.
+3. Fahrwegfuge (aus Etappe 2): Ein Fahrweg oder Tor, das an der Fuge zweier aneinanderstoßender Fahrflächen endet, ist verbunden (A2-35). Nach Kokos Entscheidung "Fuge zählt immer" hat der Regressionstest zum schmalen Durchgang in `tests/betriebshof.test.ts` einen neuen Aufbau mit gleich strengen Erwartungen, der alte Aufbau ist ein eigener Test mit dem kürzeren Weg (64,5 m statt über 120 m).
 
 ## Merkposten für spätere Etappen
 
