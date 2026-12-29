@@ -42,6 +42,14 @@ describe("Zelle unter dem Zeiger (A3d-23)", () => {
 });
 
 describe("Ausschnitt der Draufsicht (A3d-22)", () => {
+  it("Regression: ganz herausgezoomt ist genau der ganze Hof, ohne Rundungsrest, bei jeder Fenstergröße", () => {
+    const { zeichnung: z } = config.betriebshof, k = z.zoom.knopfStufe;
+    for (let b = 300; b < 1500; b += 7)
+      for (let h = 300; h < 1000; h += 13) {
+        const gr = grenzen(HOF, b / h, z), m = [gr.ganz.x + gr.ganz.b / 2, gr.ganz.y + gr.ganz.t / 2] as const;
+        expect(zoome(zoome(gr.ganz, m, k, gr), m, 1 / k, gr)).toEqual(gr.ganz);
+      }
+  });
   it("ganzer Hof: mittig, mit Rand, im Seitenverhältnis der Zeichenfläche", () => {
     // Rand 4 % von 100 m; Höhe 108 m, Breite 1,25 × 108 = 135 m
     expect(g().ganz).toEqual({ x: 25 - 67.5, y: -4, b: 135, t: 108 });

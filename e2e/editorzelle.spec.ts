@@ -194,7 +194,7 @@ test("Klick auf eine freie Zelle: Lage eintragen, Vorschau läuft mit, Maße tip
   await page.getByTestId("werkzeug-buero").check();
   await feld("x").focus();
   for (const v of [40, 85, 6, 5]) {
-    await page.keyboard.press("Control+a");
+    await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type(String(v));
     if (v !== 5) await page.keyboard.press("Tab");
   }

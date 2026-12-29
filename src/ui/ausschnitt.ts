@@ -33,6 +33,8 @@ export function zelleAn([x, y]: readonly [number, number], raster: number, f: Re
 
 /** Holt einen Ausschnitt in die Grenzen: Höhe begrenzt, Breite nach dem Seitenverhältnis, die Mitte bleibt, soweit möglich. */
 export function begrenze(a: Rechteck, g: Grenzen): Rechteck {
+  // Ganz herausgezoomt: genau der ganze Hof, sonst bliebe je nach Fenstergröße ein Rundungsrest
+  if (a.t >= g.ganz.t - 1e-9) return { ...g.ganz };
   const t = klemme(a.t, g.minT, g.ganz.t), b = (t * g.ganz.b) / g.ganz.t;
   const x = klemme(a.x + a.b / 2, g.hof.x, g.hof.x + g.hof.b) - b / 2, y = klemme(a.y + a.t / 2, g.hof.y, g.hof.y + g.hof.t) - t / 2;
   return { x: klemme(x, g.ganz.x, g.ganz.x + g.ganz.b - b), y: klemme(y, g.ganz.y, g.ganz.y + g.ganz.t - t), b, t };
