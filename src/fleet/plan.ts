@@ -260,7 +260,7 @@ export function planBaue(
     const belegt = geplanteBelegung(plan, k), e = baueMitBelegung(plan.hof, ohneGrenze(), typ, r, belegt, k.ctx, flaeche);
     if (!e.ok) return { ok: false, fehler: e.fehler };
     const folgen = loese(plan, k, davor, belegt, e);
-    const verlust = vorher && platzVerlust(davor, vorher, analysiereHof(plan.hof, k.ctx), e.bauteil.id);
+    const verlust = vorher && platzVerlust(davor, vorher, analysiereHof(plan.hof, k.ctx));
     if (verlust) {
       Object.assign(plan.hof, { bauteile: davor.bauteile, naechsteId: davor.naechsteId });
       plan.umzuege = umzuege;

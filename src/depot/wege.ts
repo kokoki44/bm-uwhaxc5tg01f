@@ -1,7 +1,7 @@
 import type { BetriebshofConfig } from "../config";
 import { platzErreichbar, zufahrtOhneWeg, type HofAnalyse } from "./analyse";
 import { BEFAHRBAR, BUSANLAGE, BUSPLATZ, hatStation, type Bauteil, type Betriebshof } from "./hof";
-import { seitenTiefe, type Seite } from "./rechteck";
+import { kontakt, seitenTiefe, type Rechteck, type Seite } from "./rechteck";
 
 /** Weg eines Busses vom Tor zu einem Bauteil, auf dem 1-m-Raster über Tor und Fahrwege. */
 export interface Weg {
@@ -89,7 +89,8 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
   // An einer Fuge geht der Übergang zu beiden Fahrflächen (A2-35)
   for (const x of a.fahrFugen) verbundenPaar.add(`${x.id},${x.partner}`).add(`${x.partner},${x.id}`);
   // Angeschlossene Gassen der Stellplatzflächen sind befahrbar (A3d-16): Zellen, deren Mitte in der Gasse liegt; eigene
-  // Kennungen oberhalb aller Bauteil-Ids, Übergang nur zu den Fahrflächen, an denen die Gasse hängt
+  // Kennungen oberhalb aller Bauteil-Ids, Übergang nur zu den Fahrflächen, an denen die Gasse hängt. Neben der offenen
+  // Längsseite gehört der ungenutzte Streifen dazu, aber nur vor einem Fahrweg, der dort anliegt (A3d-29)
   const gassenZellen = new Map<string, number>();
   let naechste = Math.max(hof.naechsteId, ...hof.bauteile.map((b) => b.id + 1));
   for (const fl of a.flaechen.values())
@@ -102,16 +103,25 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
         verbundenPaar.add(`${kennung},${id}`);
         verbundenPaar.add(`${id},${kennung}`);
       }
-      for (let j = Math.max(0, Math.round(g.y - f.y - 0.5)); j < H; j++) {
-        const mj = f.y + j + 0.5;
-        if (mj < g.y - 1e-9) continue;
-        if (mj >= g.y + g.t - 1e-9) break;
-        for (let i = Math.max(0, Math.round(g.x - f.x - 0.5)); i < W; i++) {
-          const mi = f.x + i + 0.5;
-          if (mi < g.x - 1e-9) continue;
-          if (mi >= g.x + g.b - 1e-9) break;
-          fahrbar[j * W + i] = kennung;
+      const befahre = (r: Rechteck) => {
+        for (let j = Math.max(0, Math.round(r.y - f.y - 0.5)); j < H; j++) {
+          const mj = f.y + j + 0.5;
+          if (mj < r.y - 1e-9) continue;
+          if (mj >= r.y + r.t - 1e-9) break;
+          for (let i = Math.max(0, Math.round(r.x - f.x - 0.5)); i < W; i++) {
+            const mi = f.x + i + 0.5;
+            if (mi < r.x - 1e-9) continue;
+            if (mi >= r.x + r.b - 1e-9) break;
+            fahrbar[j * W + i] = kennung;
+          }
         }
+      };
+      befahre(g);
+      const l = fl.laengsseite;
+      if (l?.gasse !== gi) return;
+      for (const id of an) {
+        const k = kontakt(l.r, hof.bauteile.find((b) => b.id === id)!);
+        if (k?.seite === l.seite) befahre(l.seite === "s" ? { ...l.streifen, x: k.von, b: k.bis - k.von } : { ...l.streifen, y: k.von, t: k.bis - k.von });
       }
     });
   const darf = (p: number, q: number) => fahrbar[p] === fahrbar[q] || verbundenPaar.has(`${fahrbar[p]},${fahrbar[q]}`);
@@ -201,6 +211,8 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
 
   // Wege zu den Plätzen der Stellplatzflächen: von der nächsten Gassenzelle vor der Stirnseite in die Mitte des Platzes,
   // ohne Weg von der nächsten Zelle des Fahrwegs oder Tors, an dem die Stirnseite liegt (A3d-28)
+  const jeGasse = new Map([...gassenZellen.values()].map((kennung): [number, number[]] => [kennung, []]));
+  for (let n = 0; n < W * H; n++) jeGasse.get(fahrbar[n])?.push(n);
   const flaechenPlaetze = new Map<string, Weg>(), fahrFlaechen = hof.bauteile.filter((d) => BEFAHRBAR.includes(d.typ) && a.verbunden.has(d.id));
   for (const fl of a.flaechen.values())
     for (const pl of fl.muster.plaetze) {
@@ -223,7 +235,7 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
           const von = quer ? pl.x - f.x : pl.y - f.y, bis = von + (quer ? pl.b : pl.t);
           for (let p = Math.floor(von); p < bis; p++) pruefe(quer ? Math.round(rand) * W + p : p * W + Math.round(rand), stirn);
         }
-      else for (let n = 0; n < W * H; n++) if (fahrbar[n] === gasse) pruefe(n, pl.stirn);
+      else for (const n of jeGasse.get(gasse!)!) pruefe(n, pl.stirn);
       if (bestZelle < 0) continue;
       const punkte: [number, number][] = [];
       for (let n = bestZelle; n >= 0; n = vor[n]) punkte.push([f.x + (n % W) + 0.5, f.y + Math.floor(n / W) + 0.5]);

@@ -355,7 +355,7 @@ describe("Ladestationen in der Halle: Zufallsprobe", () => {
     const z = (n: number) => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0), (s >>> 8) % n);
     const krumm: HofKontext = { ...ctx, cfg: { ...cfg, ladestationEur: 74_999.99 } };
     const zahl = { rauf: 0, runter: 0, zurueck: 0, verschmolzen: 0, geteilt: 0, entfallen: 0, unerreichbar: 0, kauf: 0, fahrwegWeg: 0 };
-    for (let lauf = 0; lauf < 45; lauf++) {
+    for (let lauf = 0; lauf < 60; lauf++) {
       // Fahrweg in Stücken, südlich davon Hallenteile lückenlos, nördlich eine Fläche und ein Stellplatz
       const breiten = Array.from({ length: 5 }, () => 8 + z(9)), xs = breiten.map((_, i) => 6 + breiten.slice(0, i).reduce((p, q) => p + q, 0));
       const stuecke = [r(4, 20, 20, 7), r(24, 20, 14, 7), r(38, 20, 12, 7), r(50, 20, 60, 7)], teil = (i: number) => H(xs[i], breiten[i]), unten = (i: number) => r(xs[i], 42, breiten[i], 8 + 7 * (i % 2));

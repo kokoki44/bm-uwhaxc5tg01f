@@ -68,11 +68,12 @@ describe("Aufwand auf Höfen mit vielen verschmolzenen Flächen (B1)", () => {
 
 describe("Fehler, die bisher kein Test fand (K3)", () => {
   it("ein wegen einer Ladestation abgelehnter Zukauf ändert nichts, weder am Grundstück noch am Konto noch am Plan (U05)", () => {
-    // Zwei getrennte Wegenetze: Die Gassen des Verbunds hängen am Westtor, die der Teile allein auch am Osttor. Rückt das
+    // Zwei getrennte Wegenetze: Die Gasse des Verbunds hängt am Westtor, die der Teile allein auch am Osttor. Dessen Fahrweg
+    // liegt im Norden an den Plätzen des Verbunds, nicht an der Längsseite seiner Gasse im Süden (A3d-29). Rückt das
     // Grundstück nach Westen, zerfällt der Verbund, sein Muster und damit die Plätze der Stationen gäbe es nicht mehr
     const w = welt(120, 120, [
-      ["tor", r(0, 5, 5, 5)], ["fahrweg", r(5, 0, 5, 17)], ["fahrweg", r(12, 17, 103, 5)], ["tor", r(115, 17, 5, 5)],
-      ["stellflaeche", r(10, 0, 14, 17), SOLO_PLATZ], ["stellflaeche", r(24, 0, 14, 17), SOLO_PLATZ],
+      ["tor", r(0, 10, 5, 5)], ["fahrweg", r(5, 5, 5, 17)], ["fahrweg", r(12, 0, 103, 5)], ["tor", r(115, 0, 5, 5)],
+      ["stellflaeche", r(10, 5, 14, 17), SOLO_PLATZ], ["stellflaeche", r(24, 5, 14, 17), SOLO_PLATZ],
     ]);
     const fl = [...analysiereHof(w.gebaut, ctx).flaechen.values()];
     expect(fl).toHaveLength(1);

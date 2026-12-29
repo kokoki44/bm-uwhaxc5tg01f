@@ -4,7 +4,7 @@ import {
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext, type Ladestation,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
-import { musterOhneWeg, platzAn, reihenRichtung, stellflaechenMuster, type Aufstellung, type FlaechenMuster, type FlaechenPlatz, type Reihen } from "./stellflaeche";
+import { musterOhneWeg, offeneLaengsseite, platzAn, reihenRichtung, stellflaechenMuster, type Aufstellung, type FlaechenMuster, type FlaechenPlatz, type Gassenrand, type Reihen } from "./stellflaeche";
 import { beruehrendePaare, beruehrenSich, bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
@@ -25,8 +25,13 @@ export interface FlaechenInfo {
   ohneWeg: boolean;
   /** Je Gasse, ohne Weg je Platz (`FlaechenPlatz.gasse`): Ist sie an erreichbare Tore oder Fahrwege angeschlossen? Für einen Platz gilt `platzErreichbar`. */
   angeschlossen: boolean[];
-  /** Fahrflächen (Tor oder Fahrweg) je Gasse oder Platz, an denen er hängt; mehrere, wenn er an einer Fuge endet; leer ohne Anschluss. */
+  /**
+   * Alle erreichbaren Fahrflächen (Tor oder Fahrweg), an die eine Gasse breit genug grenzt, an beiden Enden und an der
+   * offenen Längsseite (A3d-29); ohne Weg die an der Stirnseite des Platzes. Leer ohne Anschluss.
+   */
   anschlussAn: number[][];
+  /** Offene Längsseite der letzten Gasse mit dem Streifen daneben, der dort befahrbar ist (A3d-29). */
+  laengsseite: ReturnType<typeof offeneLaengsseite>;
   /** Zahl der erreichbaren Plätze (`platzErreichbar`). */
   erreichbar: number;
   /** Ladestationen nach Platznummer, auch an nicht erreichbaren Plätzen (A3d-25). */
@@ -114,6 +119,11 @@ export interface HofAnalyse {
   nichtVerschmolzen: number[];
   /** Grund je Teil, das ein gleichartiges Teil berührt, aber nicht verschmolzen ist (Hinweis im Editor). */
   nichtVerschmolzenGrund: Map<number, TrennGrund>;
+  /**
+   * Was nur an Stellplätze grenzt und deshalb nicht verbunden ist (A3d-29): ein Fahrweg mit der Fläche daneben, oder eine
+   * Fläche mit Weg (Verbund-Id) mit dem erreichbaren Fahrweg oder Tor daneben.
+   */
+  nurAnPlaetzen: Map<number, number>;
   /** Stellplatzflächen je Verbund-Id (A3d-10). */
   flaechen: Map<number, FlaechenInfo>;
   /** Kapazität je Verbund (Schlüssel: Verbund-Id) nach der Grundregel A3d-3. */
@@ -235,25 +245,54 @@ export const nurAndereGasse = (a: Bauteil, b: Bauteil, cfg: BetriebshofConfig): 
 export const gleicheFlaeche = (cfg: BetriebshofConfig) => (a: Bauteil, b: Bauteil) =>
   !a.eigenstaendig && !b.eigenstaendig && gleicheEinstellungen(a, b) && !nurAndereGasse(a, b, cfg);
 
+/** Fahrflächen am Rand einer Gasse mit ihrer gemeinsamen Kante. */
+function amGassenrand({ r, seite }: Gassenrand, fahr: readonly Bauteil[]): { d: Bauteil; von: number; bis: number }[] {
+  return fahr.flatMap((d) => {
+    const k = kontakt(r, d);
+    return k?.seite === seite ? [{ d, von: k.von, bis: k.bis }] : [];
+  });
+}
+
+/** Beide Enden je Gasse und, wenn `laengs` angegeben ist, die offene Längsseite (A3d-29). */
+const gassenRaender = (m: FlaechenMuster, laengs: FlaechenPlaetze["laengsseite"]): Gassenrand[][] =>
+  m.gassen.map((r, i) => [...(r.b >= r.t ? (["w", "o"] as const) : (["n", "s"] as const)).map((seite) => ({ r, seite })), ...(laengs?.gasse === i ? [laengs] : [])]);
+
 /**
- * Fahrflächen je Gasse, an denen die Gasse angeschlossen ist (A3d-10): an einem ihrer Enden auf mindestens der kleinsten
- * Zufahrtsbreite (3,5 m) ein erreichbares Tor oder ein Fahrweg, oder mehrere aneinanderstoßende zusammen. Die beiden Enden
- * zählen nie zusammen. Leere Liste: nicht angeschlossen.
+ * Fahrflächen je Gasse, an denen die Gasse angeschlossen ist (A3d-10, A3d-29): an einem ihrer Ränder auf mindestens der
+ * kleinsten Zufahrtsbreite (3,5 m) ein erreichbares Tor oder ein Fahrweg, oder mehrere aneinanderstoßende zusammen. Die
+ * Ränder zählen nie zusammen. Leere Liste: nicht angeschlossen.
  */
-function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): number[][] {
-  const breite = cfg.zufahrtMinM;
-  return muster.gassen.map((g) => {
-    const enden: Seite[] = g.b >= g.t ? ["w", "o"] : ["n", "s"];
-    const d = fahrErreichbar.find((x) => {
-      const k = kontakt(g, x);
-      return !!k && enden.includes(k.seite) && k.bis - k.von >= breite - 1e-6;
-    });
-    if (d) return [d.id];
-    for (const s of enden) {
-      const am = fahrErreichbar.map((x) => ({ id: x.id, k: kontakt(g, x) })).filter((x) => x.k?.seite === s);
-      if (vereinige(am.map((x) => [x.k!.von, x.k!.bis])).some(([von, bis]) => bis - von >= breite - 1e-6)) return am.map((x) => x.id);
+function gassenAnschluss(raender: Gassenrand[][], fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): number[][] {
+  const breite = cfg.zufahrtMinM - 1e-6;
+  return raender.map((je) => {
+    const an = new Set(je.flatMap((rand) => {
+      const am = amGassenrand(rand, fahrErreichbar), breit = am.filter((x) => x.bis - x.von >= breite);
+      if (breit.length) return breit.map((x) => x.d.id);
+      const fugen = vereinige(am.map((x): [number, number] => [x.von, x.bis])).filter(([von, bis]) => bis - von >= breite);
+      return am.filter((x) => fugen.some(([von, bis]) => x.von >= von - EPS && x.bis <= bis + EPS)).map((x) => x.d.id);
+    }));
+    return fahrErreichbar.filter((d) => an.has(d.id)).map((d) => d.id);
+  });
+}
+
+/**
+ * Fahrflächen, die ein Bus von einer Gasse aus neu erreicht (A3d-29): breit genug am selben Rand, oder mehrere, die
+ * aneinanderstoßen, miteinander verbunden sind und zusammen breit genug anliegen (wie eine Fuge, A2-35).
+ */
+function hinterGasse(raender: readonly Gassenrand[], fahr: readonly Bauteil[], cfg: BetriebshofConfig): number[] {
+  const breite = cfg.zufahrtMinM - 1e-6;
+  return raender.flatMap((rand) => {
+    const am = amGassenrand(rand, fahr).sort((p, q) => p.von - q.von), out: number[] = [];
+    for (let i = 0; i < am.length; ) {
+      let j = i;
+      for (; j + 1 < am.length; j++) {
+        const k = Math.abs(am[j].bis - am[j + 1].von) < EPS ? kontakt(am[j].d, am[j + 1].d) : null;
+        if (!k || k.bis - k.von < breite) break;
+      }
+      if (am[j].bis - am[i].von >= breite) out.push(...am.slice(i, j + 1).map((x) => x.d.id));
+      i = j + 1;
     }
-    return [];
+    return out;
   });
 }
 
@@ -261,10 +300,16 @@ function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bautei
 const musterVon = (r: Rechteck, e: Bauteil, cfg: BetriebshofConfig, reihen?: Reihen): FlaechenMuster =>
   e.ohneWeg ? musterOhneWeg(r, e.platzKurzM!, e.platzLangM!, e.ohneWeg) : stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, gasseVon(e, cfg), reihen);
 
+/** Erreichbare Fahrflächen, an denen Flächen angeschlossen sein können. `nurEnden`: nur an den Enden der Gassen, wie vor A3d-29. */
+interface Zufahrten {
+  fahr: readonly Bauteil[];
+  nurEnden: boolean;
+}
+
 /** Plätze im Muster und davon erreichbare Plätze (an einer angeschlossenen Gasse). Nur für Flächen mit Weg, die anderen verschmelzen nie. */
-function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig, reihen?: Reihen): { alle: number; erreichbar: number } {
+function flaechenPlaetze(r: Rechteck, e: Bauteil, zu: Zufahrten, cfg: BetriebshofConfig, reihen: Reihen = reihenRichtung(r, e.aufstellung!)): { alle: number; erreichbar: number } {
   const m = musterVon(r, e, cfg, reihen);
-  const angeschlossen = gassenAnschluss(m, fahrErreichbar, cfg).map((x) => x.length > 0);
+  const angeschlossen = gassenAnschluss(gassenRaender(m, zu.nurEnden ? null : offeneLaengsseite(r, m, e.platzLangM!, reihen)), zu.fahr, cfg).map((x) => x.length > 0);
   return { alle: m.plaetze.length, erreichbar: m.plaetze.filter((pl) => platzErreichbar({ angeschlossen }, pl)).length };
 }
 
@@ -277,7 +322,7 @@ function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Baute
  * Festgehaltene Reihen (`reihenFest`, A3d-17) lassen nur ihre Richtung zu, auch für Teile ohne das Merkmal;
  * widersprechen sich die Merkmale der Teile, gelten sie nicht.
  */
-function verbundReihen(g: Bauteil[], fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig, jeTeil: (b: Bauteil) => { alle: number; erreichbar: number }): Reihen | null {
+function verbundReihen(g: Bauteil[], zu: Zufahrten, cfg: BetriebshofConfig, jeTeil: (b: Bauteil) => { alle: number; erreichbar: number }): Reihen | null {
   if (!bildenRechteck(g)) return null;
   const ganz = umriss(g), e = g[0];
   const fest = new Set(g.flatMap((b) => b.reihenFest ?? []));
@@ -287,7 +332,7 @@ function verbundReihen(g: Bauteil[], fahrErreichbar: readonly Bauteil[], cfg: Be
   const alle = einzeln.reduce((n, x) => n + x.alle, 0), erreichbar = einzeln.reduce((n, x) => n + x.erreichbar, 0);
   let beste: { reihen: Reihen; erreichbar: number } | null = null;
   for (const reihen of kandidaten) {
-    const p = flaechenPlaetze(ganz, e, fahrErreichbar, cfg, reihen);
+    const p = flaechenPlaetze(ganz, e, zu, cfg, reihen);
     if (p.alle >= alle && p.erreichbar >= erreichbar && (!beste || p.erreichbar > beste.erreichbar)) beste = { reihen, erreichbar: p.erreichbar };
   }
   return beste && beste.reihen;
@@ -578,7 +623,8 @@ export function umschliessendeFahrflaechen(fahr: Bauteil[], flaeche: Rechteck): 
  * einer Durchfahrt zwischen zwei Toren, deren Torseiten mindestens wendeflaecheMinM auseinander liegen, oder wenn hinter
  * ihm, vom nächsten Tor aus gesehen, eine Wendefläche (beide Seiten mindestens wendeflaecheMinM), ein solcher Rundweg oder
  * eine solche Durchfahrt liegt. Er selbst zählt dabei mit. Endet eine Fahrfläche an einer Fuge (A2-35), liegt sie auch
- * hinter dem zweiten Partner, solange auf ihrer Seite kein Tor liegt: wie bei einem durchgehenden Fahrweg.
+ * hinter dem zweiten Partner, solange auf ihrer Seite kein Tor liegt: wie bei einem durchgehenden Fahrweg. In `fahr` können
+ * auch Gassen stehen, die Fahrwege verbinden (A3d-29); sie sind nie Wendefläche und werden nie gemeldet.
  */
 export function ohneWendemoeglichkeit(
   fahr: Bauteil[], nachbarn: Map<number, number[]>, torSeite: Map<number, Seite>, flaeche: Rechteck, cfg: BetriebshofConfig,
@@ -628,7 +674,7 @@ export function ohneWendemoeglichkeit(
       for (let x: number | undefined = tore[j].id; x !== undefined; x = vorg.get(x)) rundweg.add(x);
     }
   const { dist } = bfs(tore.map((t) => t.id));
-  const wende = new Set(fahr.filter((d) => istWendeflaeche(d, cfg)).map((d) => d.id));
+  const wende = new Set(fahr.filter((d) => BEFAHRBAR.includes(d.typ) && istWendeflaeche(d, cfg)).map((d) => d.id));
   const out: number[] = [];
   for (const d of fahr) {
     if (d.typ !== "fahrweg" || rundweg.has(d.id) || !dist.has(d.id)) continue;
@@ -676,7 +722,7 @@ function verbindeFugen(fahr: readonly Bauteil[], nachbarn: Map<number, number[]>
   return fugen;
 }
 
-/** Tore und Fahrwege eines Hofs mit ihren Verbindungen und Meldungen. */
+/** Tore und Fahrwege eines Hofs mit ihren Verbindungen; `fehler` nur zu den Toren. */
 interface Fahrnetz {
   fehler: HofMeldung[];
   torSeite: Map<number, Seite>;
@@ -684,6 +730,33 @@ interface Fahrnetz {
   fahrFugen: Fuge[];
   erreichbar: Set<number>;
   fahrErreichbar: Bauteil[];
+}
+
+/** Nimmt zu `erreichbar` alles hinzu, was von `starts` aus über `nachbarn` zu erreichen ist. */
+function erreiche(erreichbar: Set<number>, starts: Iterable<number>, nachbarn: ReadonlyMap<number, readonly number[]>): void {
+  const schlange = [...starts].filter((x) => !erreichbar.has(x));
+  for (const x of schlange) erreichbar.add(x);
+  while (schlange.length) for (const n of nachbarn.get(schlange.shift()!)!) if (!erreichbar.has(n)) (erreichbar.add(n), schlange.push(n));
+}
+
+/**
+ * Ein Layout ist ein zusammenhängendes Netz: mehrere Tore sind erlaubt, aber nur im selben Netz, auch über eine Gasse
+ * verbunden (`gassen`: Fahrflächen je Gasse, A3d-29). Gemeldet wird jedes Netz außer dem größten (meiste Fahrflächen),
+ * jeweils an seinem ersten Tor.
+ */
+function getrennteNetze({ torSeite, nachbarn }: Fahrnetz, gassen: readonly (readonly number[])[]): HofMeldung[] {
+  const mitGassen = new Map([...nachbarn].map(([id, n]) => [id, [...n]]));
+  for (const g of gassen) for (const x of g) mitGassen.get(x)!.push(...g.filter((y) => y !== x));
+  const gesehen = new Set<number>(), netze: { tor: number; groesse: number }[] = [];
+  for (const tor of torSeite.keys()) {
+    if (gesehen.has(tor)) continue;
+    const vorher = gesehen.size;
+    erreiche(gesehen, [tor], mitGassen);
+    netze.push({ tor, groesse: gesehen.size - vorher });
+  }
+  if (netze.length < 2) return [];
+  const haupt = netze.reduce((a, b) => (b.groesse > a.groesse ? b : a));
+  return netze.filter((n) => n !== haupt).map((n) => ({ code: "getrennteNetze", bauteil: n.tor }));
 }
 
 function fahrnetz(f: Rechteck, fahr: readonly Bauteil[], cfg: BetriebshofConfig): Fahrnetz {
@@ -709,27 +782,11 @@ function fahrnetz(f: Rechteck, fahr: readonly Bauteil[], cfg: BetriebshofConfig)
       }
     }
   const fahrFugen = verbindeFugen(fahr, nachbarn, cfg.zufahrtMinM);
-  // Ein Layout ist ein zusammenhängendes Netz: mehrere Tore sind erlaubt, aber nur im selben Netz.
-  // Gemeldet wird jedes Netz außer dem größten (meiste Fahrflächen), jeweils an seinem ersten Tor.
-  const netze: { tor: number; groesse: number }[] = [];
-  for (const t of torSeite.keys()) {
-    if (erreichbar.has(t)) continue;
-    erreichbar.add(t);
-    let groesse = 1;
-    const schlange = [t];
-    while (schlange.length) {
-      for (const n of nachbarn.get(schlange.shift()!)!) if (!erreichbar.has(n)) (erreichbar.add(n), schlange.push(n), groesse++);
-    }
-    netze.push({ tor: t, groesse });
-  }
-  if (netze.length > 1) {
-    const haupt = netze.reduce((a, b) => (b.groesse > a.groesse ? b : a));
-    for (const n of netze) if (n !== haupt) fehler.push({ code: "getrennteNetze", bauteil: n.tor });
-  }
+  erreiche(erreichbar, torSeite.keys(), nachbarn);
   return { fehler, torSeite, nachbarn, fahrFugen, erreichbar, fahrErreichbar: fahr.filter((d) => erreichbar.has(d.id)) };
 }
 
-/** Ergebnis von `rechnePlaetze`: dazu das Fahrnetz und die Flächen, die sich berühren und nicht verschmelzen. */
+/** Ergebnis von `rechnePlaetze`: dazu das Fahrnetz, mit allem, was über Gassen erreichbar ist, und die Flächen, die sich berühren und nicht verschmelzen. */
 interface PlatzRechnung extends PlatzAnalyse {
   netz: Fahrnetz;
   nichtVerschmolzen: number[];
@@ -739,15 +796,26 @@ interface PlatzRechnung extends PlatzAnalyse {
  * Zwischenergebnisse für viele Proben desselben Hofs: Der Schutz belegter Plätze (A3d-17) versucht viele Trennungen, die
  * sich nur in den Merkmalen `eigenstaendig` und `reihenFest` unterscheiden. Ein Speicher gilt nur für Höfe, in denen
  * Teile mit derselben Id bis auf diese Merkmale, die Gassenbreite, das Feld `ohneWeg` und die Ladestationen gleich sind; Teile und Grundstück dürfen wechseln.
+ * Welche Fahrwege erreichbar sind, hängt auch von den Flächen und ihren Merkmalen ab (A3d-29): Was davon abhängt, liegt je
+ * Menge erreichbarer Fahrflächen (`StufenSpeicher`).
  */
 export type AnalyseSpeicher = Map<string, NetzSpeicher>;
 
-/** Alles, was bei gleichem Grundstück und gleichen Toren und Fahrwegen gilt. */
+/** Alles, was bei gleichem Grundstück und gleichen Toren und Fahrwegen gilt; das Netz ohne Gassen. */
 interface NetzSpeicher {
   netz: Fahrnetz;
-  zugang: Map<number, Kontakt[]>;
   /** Teile, die sich berühren, nach allen Teilen (`kennung`). */
   paare: Map<string, [number, number][]>;
+  /** Nach den erreichbaren Fahrflächen und `nurEnden`. */
+  stufen: Map<string, StufenSpeicher>;
+  /** Fertige Rechnungen nach Teilen und Merkmalen. */
+  fertig: Map<string, PlatzRechnung>;
+}
+
+/** Alles, was bei denselben erreichbaren Fahrflächen gilt. */
+interface StufenSpeicher {
+  zu: Zufahrten;
+  zugang: Map<number, Kontakt[]>;
   /** Plätze einer Fläche für sich allein (`kennung`). */
   jeTeil: Map<string, { alle: number; erreichbar: number }>;
   /** Je Gruppe von Flächen (Ids, Gassenbreite und festgehaltene Reihen): Richtung der Reihen, oder null, wenn sie nicht verschmilzt. */
@@ -756,8 +824,6 @@ interface NetzSpeicher {
   flaechen: Map<string, FlaechenPlaetze>;
   /** Je Hallen-Verbund (Ids): Hat er mindestens einen Platz? */
   hallen: Map<string, boolean>;
-  /** Fertige Rechnungen nach Teilen und Merkmalen. */
-  fertig: Map<string, PlatzRechnung>;
 }
 
 /** Id eines Teils mit seiner Gassenbreite oder der Richtung ohne Weg als Schlüssel im Speicher. */
@@ -770,54 +836,83 @@ function merke<K, V>(m: Map<K, V>, k: K, rechne: () => V): V {
   return v;
 }
 
+/** Stellplatzflächen, die sich berühren und verschmelzen dürften: als eine Fläche oder jede für sich. Ab `fest` bleibt es dabei. */
+interface Flaechengruppe {
+  teile: Bauteil[];
+  formen: { teile: Bauteil[]; reihen?: Reihen }[];
+  fest: boolean;
+}
+
 function rechnePlaetze(hof: Betriebshof, ctx: HofKontext, speicher: AnalyseSpeicher = new Map()): PlatzRechnung {
   const { cfg } = ctx, f = hof.grundstueck.flaeche, alle = hof.bauteile;
   const fahr = alle.filter((b) => BEFAHRBAR.includes(b.typ));
-  const s = merke(speicher, [f.x, f.y, f.b, f.t, ...fahr.map((b) => b.id)].join(), (): NetzSpeicher => ({
-    netz: fahrnetz(f, fahr, cfg), zugang: new Map(), paare: new Map(), jeTeil: new Map(), reihen: new Map(), flaechen: new Map(), hallen: new Map(), fertig: new Map(),
-  }));
+  const s = merke(speicher, [f.x, f.y, f.b, f.t, ...fahr.map((b) => b.id)].join(), (): NetzSpeicher => ({ netz: fahrnetz(f, fahr, cfg), paare: new Map(), stufen: new Map(), fertig: new Map() }));
   return merke(s.fertig, alle.map((b) => `${kennung(b)}${b.eigenstaendig ? "e" : ""}${b.reihenFest ?? ""}`).join(), () => {
-    const { erreichbar, fahrErreichbar } = s.netz;
+    const stufeVon = (zu: Zufahrten) => merke(s.stufen, `${zu.nurEnden ? "e" : ""}${zu.fahr.map((d) => d.id).join()}`, (): StufenSpeicher => ({ zu, zugang: new Map(), jeTeil: new Map(), reihen: new Map(), flaechen: new Map(), hallen: new Map() }));
+    const verbuende: Verbund[] = [], gruppen: Flaechengruppe[] = [], nachId = new Map(alle.map((b) => [b.id, b]));
+    for (const v of bildeVerbuende(alle, cfg, gleicheFlaeche(cfg), undefined, merke(s.paare, alle.map(kennung).join(), () => beruehrendePaare(alle, cfg))).verbuende)
+      if (v.typ === "stellflaeche") gruppen.push({ teile: v.teile.map((id) => nachId.get(id)!), formen: [], fest: false });
+      else verbuende.push(v);
+
+    // In Runden, bis nichts mehr dazukommt (A3d-29): Fahrwege vom Tor, Gassen daran, Fahrwege an diesen Gassen. Die erste
+    // Runde zählt nur die Enden der Gassen an Fahrwegen, die ohne Gasse erreichbar sind. Was eine Runde anschließt, behält
+    // danach Muster und Reihen: So verliert kein bestehender Hof einen Platz
+    let stufe = stufeVon({ fahr: s.netz.fahrErreichbar, nurEnden: true });
+    const flaecheVon = ({ teile, reihen: gewaehlt }: Flaechengruppe["formen"][number]): FlaechenPlaetze =>
+      merke(stufe.flaechen, `${teile.map(kennung).join()}${gewaehlt ?? ""}`, () => {
+        const { fahr: fahrErreichbar, nurEnden } = stufe.zu, rechteck = umriss(teile), e = teile[0];
+        const reihen = e.ohneWeg ?? gewaehlt ?? reihenRichtung(rechteck, e.aufstellung!);
+        const muster = musterVon(rechteck, e, cfg, reihen), laengsseite = e.ohneWeg || nurEnden ? null : offeneLaengsseite(rechteck, muster, e.platzLangM!, reihen);
+        // Ohne Weg zählt jeder Platz für sich (A3d-28)
+        const amRand = e.ohneWeg ? fahrErreichbar.filter((d) => kontakt(rechteck, d)) : [];
+        const anschlussAn = e.ohneWeg ? muster.plaetze.map((pl) => zufahrtOhneWeg(pl, amRand).an) : gassenAnschluss(gassenRaender(muster, laengsseite), fahrErreichbar, cfg);
+        const angeschlossen = anschlussAn.map((x) => x.length > 0);
+        return { id: e.id, rechteck, reihen, muster, ohneWeg: !!e.ohneWeg, angeschlossen, anschlussAn, laengsseite, erreichbar: muster.plaetze.filter((pl) => platzErreichbar({ angeschlossen }, pl)).length };
+      });
+    const legeFest = () => {
+      const { zu, jeTeil, reihen: jeGruppe } = stufe;
+      for (const g of gruppen) {
+        if (g.fest) continue;
+        const reihen = g.teile.length < 2 ? null : merke(jeGruppe, g.teile.map((b) => `${kennung(b)}${b.reihenFest ?? ""}`).join(), () => verbundReihen(g.teile, zu, cfg, (b) => merke(jeTeil, kennung(b), () => flaechenPlaetze(b, b, zu, cfg))));
+        g.formen = reihen ? [{ teile: g.teile, reihen }] : g.teile.map((b) => ({ teile: [b] }));
+        g.fest = g.formen.some((x) => flaecheVon(x).angeschlossen.includes(true));
+      }
+    };
+    legeFest();
+    const erreichbar = new Set(s.netz.erreichbar);
+    for (;;) {
+      stufe = stufeVon({ fahr: fahr.filter((d) => erreichbar.has(d.id)), nurEnden: false });
+      legeFest();
+      const fehlen = fahr.filter((d) => !erreichbar.has(d.id));
+      const neu = !fehlen.length ? [] : gruppen.flatMap((g) => g.formen.map(flaecheVon)).flatMap((fl) => (fl.ohneWeg ? [] : gassenRaender(fl.muster, fl.laengsseite).filter((_, i) => fl.angeschlossen[i]).flatMap((x) => hinterGasse(x, fehlen, cfg))));
+      if (!neu.length) break;
+      erreiche(erreichbar, neu, s.netz.nachbarn);
+    }
+
+    const fahrErreichbar = [...stufe.zu.fahr], flaechen = new Map<number, FlaechenPlaetze>(), nichtVerschmolzen: number[] = [];
     const zugang = new Map<number, Kontakt[]>();
     for (const b of alle) {
       if (BEFAHRBAR.includes(b.typ)) continue;
-      zugang.set(b.id, merke(s.zugang, b.id, () => fahrErreichbar.map((d) => kontakt(b, d)).filter((k): k is Kontakt => !!k)));
+      zugang.set(b.id, merke(stufe.zugang, b.id, () => fahrErreichbar.map((d) => kontakt(b, d)).filter((k): k is Kontakt => !!k)));
     }
-    // Gewählte Richtung der Reihen je Flächen-Verbund (Schlüssel: kleinste Id)
-    const reihenVon = new Map<number, Reihen>();
-    const jeTeil = (b: Bauteil) => merke(s.jeTeil, kennung(b), () => flaechenPlaetze(b, b, fahrErreichbar, cfg));
-    const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche(cfg), (g) => {
-      if (g[0].typ !== "stellflaeche") return true;
-      const reihen = merke(s.reihen, g.map((b) => `${kennung(b)}${b.reihenFest ?? ""}`).join(), () => verbundReihen(g, fahrErreichbar, cfg, jeTeil));
-      if (reihen) reihenVon.set(g[0].id, reihen);
-      return reihen !== null;
-    }, merke(s.paare, alle.map(kennung).join(), () => beruehrendePaare(alle, cfg)));
-    const nachId = new Map(alle.map((b) => [b.id, b]));
     const verbunden = new Set<number>(erreichbar);
     // Ein Bus erreicht einen einzelnen Platz, wenn eine Stirnseite ganz an Fahrweg oder Tor grenzt
     for (const b of alle) if (BUSPLATZ.includes(b.typ) && anStirnseite(b, zugang.get(b.id) ?? [])) verbunden.add(b.id);
-    const flaechen = new Map<number, FlaechenPlaetze>();
-    for (const v of verbuende) {
-      const teile = () => v.teile.map((id) => nachId.get(id)!);
-      if (v.typ === "halle") {
-        // Ein Hallen-Verbund ist erreichbar, wenn er mindestens einen Platz hat; dann alle seine Teile (A3d-5)
-        if (merke(s.hallen, v.teile.join(), () => hallenPlaetzeImVerbund(teile(), zugang, kleinsterBus(ctx.busse), cfg) > 0)) for (const id of v.teile) verbunden.add(id);
-      } else if (v.typ === "stellflaeche") {
-        // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden auf mindestens 3,5 m
-        // erreichbare Tore oder Fahrwege liegen. Plätze an angeschlossenen Gassen sind erreichbar. Ohne Weg zählt jeder Platz für sich (A3d-28).
-        const fl = merke(s.flaechen, `${teile().map(kennung).join()}${reihenVon.get(v.id) ?? ""}`, () => {
-          const rechteck = umriss(teile()), e = nachId.get(v.id)!;
-          const reihen = e.ohneWeg ?? reihenVon.get(v.id) ?? reihenRichtung(rechteck, e.aufstellung!);
-          const muster = musterVon(rechteck, e, cfg, reihen), amRand = e.ohneWeg ? fahrErreichbar.filter((d) => kontakt(rechteck, d)) : [];
-          const anschlussAn = e.ohneWeg ? muster.plaetze.map((pl) => zufahrtOhneWeg(pl, amRand).an) : gassenAnschluss(muster, fahrErreichbar, cfg);
-          const angeschlossen = anschlussAn.map((x) => x.length > 0);
-          return { id: v.id, rechteck, reihen, muster, ohneWeg: !!e.ohneWeg, angeschlossen, anschlussAn, erreichbar: muster.plaetze.filter((pl) => platzErreichbar({ angeschlossen }, pl)).length };
-        });
+    // Ein Hallen-Verbund ist erreichbar, wenn er mindestens einen Platz hat; dann alle seine Teile (A3d-5)
+    for (const v of verbuende)
+      if (v.typ === "halle" && merke(stufe.hallen, v.teile.join(), () => hallenPlaetzeImVerbund(v.teile.map((id) => nachId.get(id)!), zugang, kleinsterBus(ctx.busse), cfg) > 0)) for (const id of v.teile) verbunden.add(id);
+    for (const g of gruppen) {
+      if (g.formen.length > 1) nichtVerschmolzen.push(...g.teile.map((b) => b.id));
+      for (const form of g.formen) {
+        const fl = flaecheVon(form), v: Verbund = { id: fl.id, typ: "stellflaeche", teile: form.teile.map((b) => b.id) };
+        verbuende.push(v);
         flaechen.set(v.id, fl);
         if (fl.erreichbar > 0) for (const id of v.teile) verbunden.add(id);
       }
     }
-    return { verbunden, zugang, verbuende, verbundVon, flaechen, netz: s.netz, nichtVerschmolzen };
+    verbuende.sort((p, q) => p.id - q.id);
+    const verbundVon = new Map(verbuende.flatMap((v) => v.teile.map((id) => [id, v] as const)));
+    return { verbunden, zugang, verbuende, verbundVon, flaechen, netz: { ...s.netz, erreichbar, fahrErreichbar }, nichtVerschmolzen };
   });
 }
 
@@ -834,7 +929,8 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext, speicher?: Anal
   const alle = hof.bauteile, nachId = new Map(alle.map((b) => [b.id, b]));
   const { netz, zugang, verbuende, verbundVon, nichtVerschmolzen, ...plaetze } = rechnePlaetze(hof, ctx, speicher);
   const { torSeite, nachbarn, fahrFugen, erreichbar, fahrErreichbar } = netz;
-  const fehler: HofMeldung[] = [...netz.fehler];
+  const gassen = [...plaetze.flaechen.values()].filter((fl) => !fl.ohneWeg).flatMap((fl) => fl.anschlussAn.map((an, i) => ({ an, r: fl.laengsseite?.gasse === i ? fl.laengsseite.r : fl.muster.gassen[i] }))).filter((g) => g.an.length > 1);
+  const fehler: HofMeldung[] = [...netz.fehler, ...getrennteNetze(netz, gassen.map((g) => g.an))];
   const warnungen: HofMeldung[] = [];
   const verbunden = new Set(plaetze.verbunden);
   for (const b of alle) {
@@ -879,6 +975,20 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext, speicher?: Anal
     } else fehler.push({ code: "flaecheNichtErreichbar", bauteil: v.id });
   }
 
+  // Eigener Grund, wenn dort nur Plätze liegen und keine Gasse, auch keine zu schmal angrenzende
+  const nurAnPlaetzen = new Map<number, number>();
+  const anGasse = (fl: FlaechenInfo, d: Bauteil) => gassenRaender(fl.muster, fl.laengsseite).some((je) => je.some((rand) => amGassenrand(rand, [d]).length));
+  for (const d of alle) {
+    if (d.typ !== "fahrweg" || erreichbar.has(d.id)) continue;
+    const an = [...flaechen.values()].filter((fl) => kontakt(fl.rechteck, d));
+    if (an.length && !an.some((fl) => anGasse(fl, d))) nurAnPlaetzen.set(d.id, (an.find((fl) => fl.erreichbar) ?? an[0]).id);
+  }
+  for (const fl of flaechen.values()) {
+    if (fl.ohneWeg || fl.erreichbar) continue;
+    const an = fahrErreichbar.filter((d) => kontakt(fl.rechteck, d));
+    if (an.length && !an.some((d) => anGasse(fl, d))) nurAnPlaetzen.set(fl.id, an[0].id);
+  }
+
   // Räume ohne Busverkehr: an Fahrfläche oder an einem verbundenen Gebäude
   let geaendert = true;
   while (geaendert) {
@@ -905,7 +1015,15 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext, speicher?: Anal
     const genutzt = alle.some((b) => !BEFAHRBAR.includes(b.typ) && kontakt(b, d));
     if (!genutzt) warnungen.push({ code: "sackgasse", bauteil: d.id });
   }
-  for (const id of ohneWendemoeglichkeit(fahrErreichbar, nachbarn, torSeite, f, cfg, fahrFugen)) {
+  // Busse fahren auch über Gassen weiter (A3d-29). Sie stehen dafür als Verbindung im Netz, sind aber selbst keine Wendefläche.
+  // Von Fahrwegen, die schon miteinander verbunden sind, zählt nur einer, sonst entstünde an der Gasse ein Kreis ohne Rundweg
+  const verbindungen = gassen.map((g, i): Bauteil => ({ id: -1 - i, typ: "stellflaeche", ...g.r })), mitGassen = new Map([...nachbarn].map(([id, n]) => [id, [...n]]));
+  gassen.forEach((g, i) => {
+    const an = g.an.reduce<number[]>((l, x) => (l.some((y) => nachbarn.get(y)!.includes(x)) ? l : [...l, x]), []);
+    mitGassen.set(-1 - i, an);
+    for (const x of an) mitGassen.get(x)!.push(-1 - i);
+  });
+  for (const id of ohneWendemoeglichkeit([...fahrErreichbar, ...verbindungen], mitGassen, torSeite, f, cfg, fahrFugen)) {
     const d = fahrErreichbar.find((x) => x.id === id)!;
     // Nur Fahrwege, an denen Bus-Plätze liegen (Stellplätze, Ladeplätze, Hallen mit Zufahrt über diesen Weg)
     const mitPlaetzen = [...flaechen.values()].some((fl) => fl.anschlussAn.some((an) => an.includes(id))) || alle.some((b) => {
@@ -981,7 +1099,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext, speicher?: Anal
   if (!alle.some((b) => b.typ === "werkstatt" && verbunden.has(b.id))) fehltFuerBetrieb.push("werkstatt");
   if (!alle.some((b) => b.typ === "buero" && verbunden.has(b.id))) fehltFuerBetrieb.push("buero");
   const gueltig = fehler.length === 0;
-  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, fahrFugen, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, nichtVerschmolzenGrund, flaechen, verbundKapazitaet, hallenStationen, summe };
+  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, fahrFugen, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, nichtVerschmolzenGrund, nurAnPlaetzen, flaechen, verbundKapazitaet, hallenStationen, summe };
 }
 
 /** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze je Verbund.) */

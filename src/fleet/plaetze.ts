@@ -571,11 +571,12 @@ export function baueMitBelegung(
 }
 
 /**
- * Erreichbare Abstellplätze vor einem Bau, und wie viele davon danach noch erreichbar sind (A3d-17); null, wenn keiner
- * verloren geht. Gezählt wird der ganze Hof. Was das neue Teil selbst bringt, zählt nicht mit, sonst verdeckte es einen
- * Verlust an anderer Stelle: Der Verbund, zu dem es gehört, zählt höchstens so viel wie seine übrigen Teile vorher.
+ * Erreichbare Abstellplätze vor einem Schritt, und wie viele davon danach noch erreichbar sind (A3d-17); null, wenn keiner
+ * verloren geht. Gezählt wird der ganze Hof, auch was hinter einer Fläche liegt (A3d-29). Neue Plätze zählen nicht mit,
+ * sonst verdeckten sie einen Verlust an anderer Stelle: Jeder Verbund zählt höchstens so viel wie seine Teile vorher.
+ * Verbünde mit einem Teil aus `ohne` bleiben außer Betracht.
  */
-export function platzVerlust(hof: Betriebshof, a: HofAnalyse, n: HofAnalyse, neuId: number): { vorher: number; nachher: number } | null {
+export function platzVerlust(hof: Betriebshof, a: HofAnalyse, n: HofAnalyse, ohne: readonly number[] = []): { vorher: number; nachher: number } | null {
   const plaetze = (an: HofAnalyse, v: Verbund): number => {
     const k = an.verbundKapazitaet.get(v.id)!;
     if (!v.teile.some((id) => an.verbunden.has(id))) return 0;
@@ -598,8 +599,7 @@ export function platzVerlust(hof: Betriebshof, a: HofAnalyse, n: HofAnalyse, neu
     }
     return summe;
   };
-  const neu = n.verbundVon.get(neuId)!, vorher = a.summe.abstellplaetze, eigene = plaetze(n, neu);
-  const nachher = n.summe.abstellplaetze - eigene + Math.min(eigene, hatten(new Set(neu.teile)));
+  const vorher = a.summe.abstellplaetze, verloren = n.verbuende.reduce((summe, v) => summe + (v.teile.some((id) => ohne.includes(id)) ? 0 : Math.max(0, hatten(new Set(v.teile)) - plaetze(n, v))), 0), nachher = vorher - verloren;
   return nachher < vorher ? { vorher, nachher } : null;
 }
 
@@ -685,15 +685,16 @@ export interface PlatzZahl {
  * keiner mehr erreichbar, obwohl es vorher welche gab. Mit `zuKlein` ist der Grund ein anderer: Ein Teil unter dem
  * Mindestmaß stünde danach allein (A3d-19), auch eines aus dem Verbund eines Nachbarn; stand es schon vorher allein, sperrt
  * es nicht. Mit `tiefen` passt die Tiefe einer Fläche ohne Weg nicht mehr, genannt sind die für die neue Wahl passenden
- * (A3d-28). `warnen`: Eine der Zahlen sinkt. Busse prüft `aendereFlaeche`.
+ * (A3d-28). `dahinter`: So viele Abstellplätze außerhalb der betroffenen Flächen gehen verloren, weil ihre Zufahrt über
+ * eine Gasse führt (A3d-29). `warnen`: Eine der Zahlen sinkt oder dahinter geht etwas verloren. Busse prüft `aendereFlaeche`.
  */
 export function planeFlaechenAenderung(
   hof: Betriebshof, bauteilId: number, wahl: FlaechenWahl, ctx: HofKontext,
-): { vorher: PlatzZahl; nachher: PlatzZahl; gesperrt: boolean; zuKlein?: true; tiefen?: [number, number]; warnen: boolean } | null {
-  const a = analysierePlaetze(hof, ctx);
+): { vorher: PlatzZahl; nachher: PlatzZahl; gesperrt: boolean; zuKlein?: true; tiefen?: [number, number]; dahinter?: number; warnen: boolean } | null {
+  const a = analysiereHof(hof, ctx);
   const v = a.verbundVon.get(bauteilId);
   if (!v || v.typ !== "stellflaeche") return null;
-  const probe = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl, ctx.cfg) : b)) }, n = analysierePlaetze(probe, ctx);
+  const probe = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl, ctx.cfg) : b)) }, n = analysiereHof(probe, ctx);
   const tiefeFalsch = probe.bauteile.some((b) => v.teile.includes(b.id) && !tiefePasst(b));
   const zaehle = (an: PlatzAnalyse, ids: number[]): PlatzZahl => {
     const flaechen = [...new Set(ids.map((id) => an.verbundVon.get(id)!.id))].map((id) => an.flaechen.get(id)!);
@@ -706,7 +707,8 @@ export function planeFlaechenAenderung(
   const keinPlatz = eigenNachher.alle === 0 || (eigenVorher.erreichbar > 0 && eigenNachher.erreichbar === 0);
   const passt = (an: PlatzAnalyse, id: number) => mindestmassImVerbund("stellflaeche", an.verbundVon.get(id)!.teile.map((x) => hof.bauteile.find((b) => b.id === x)!), ctx);
   const zuKlein = !keinPlatz && betroffen.some((id) => !passt(n, id) && passt(a, id)), gesperrt = keinPlatz || zuKlein;
-  return { vorher, nachher, gesperrt, ...(zuKlein ? { zuKlein } : {}), ...(tiefeFalsch ? { tiefen: tiefenOhneWeg(wahl.platzLangM) } : {}), warnen: !gesperrt && (nachher.alle < vorher.alle || nachher.erreichbar < vorher.erreichbar) };
+  const verlust = platzVerlust(hof, a, n, betroffen), dahinter = verlust ? verlust.vorher - verlust.nachher : 0;
+  return { vorher, nachher, gesperrt, ...(zuKlein ? { zuKlein } : {}), ...(tiefeFalsch ? { tiefen: tiefenOhneWeg(wahl.platzLangM) } : {}), ...(dahinter ? { dahinter } : {}), warnen: !gesperrt && (dahinter > 0 || nachher.alle < vorher.alle || nachher.erreichbar < vorher.erreichbar) };
 }
 
 /** Ist der Platz für diesen Bus frei und passend? */

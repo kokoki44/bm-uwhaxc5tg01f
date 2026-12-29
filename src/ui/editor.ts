@@ -611,7 +611,10 @@ export function oeffneEditor(k: EditorKontext): void {
 
   const meldungText = (m: HofMeldung) => {
     const b = hof.bauteile.find((x) => x.id === m.bauteil), fl = analyse.flaechen.get(m.bauteil ?? -1);
-    return t(`editor.meldung.${m.code}` as TextKey, { bauteil: b ? bezeichnung(b) : "", n: fl?.erreichbar ?? 0, gesamt: fl?.muster.plaetze.length ?? 0, m: zahl(config.betriebshof.wendeflaecheMinM) });
+    // Eigener Grund, wenn dort nur Stellplätze liegen (A3d-29)
+    const daneben = m.code === "nichtVerbunden" || m.code === "flaecheNichtErreichbar" ? hof.bauteile.find((x) => x.id === analyse.nurAnPlaetzen.get(m.bauteil ?? -1)) : undefined;
+    if (b && daneben) return t(b.typ === "fahrweg" ? "editor.meldung.fahrwegNurAnPlaetzen" : "editor.meldung.flaecheNurAnPlaetzen", { bauteil: bezeichnung(b), daneben: bezeichnung(daneben) });
+    return t(`editor.meldung.${m.code}` as TextKey, { bauteil: b ? bezeichnung(b) : "", n: fl?.erreichbar ?? 0, gesamt: fl?.muster.plaetze.length ?? 0, m: zahl(config.betriebshof.wendeflaecheMinM), breite: zahl(cfg.zufahrtMinM) });
   };
 
   /** Ist die linke Maustaste (oder der Finger) im Editor gedrückt? */
@@ -1025,9 +1028,12 @@ export function oeffneEditor(k: EditorKontext): void {
         return melde(t(aendereFlaeche(ohneStationen(hof), b.id, neueWahl(), belegt, k.ctx) ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
       if (folge.gesperrt) return melde(t(folge.zuKlein ? "editor.flaeche.aendernZuKlein" : keinPlatzText, { name: bezeichnung(b) }));
       if (!folge.warnen) return aendere();
-      const { vorher, nachher } = folge;
+      const { vorher, nachher, dahinter } = folge, weniger = nachher.alle < vorher.alle || nachher.erreichbar < vorher.erreichbar;
       const alleErreichbar = vorher.alle === vorher.erreichbar && nachher.alle === nachher.erreichbar;
-      melde(t(alleErreichbar ? "editor.flaeche.wenigerPlaetze" : "editor.flaeche.wenigerErreichbar", { vorher: vorher.alle, nachher: nachher.alle, erreichbarVorher: vorher.erreichbar, erreichbarNachher: nachher.erreichbar }));
+      melde([
+        weniger ? t(alleErreichbar ? "editor.flaeche.wenigerPlaetze" : "editor.flaeche.wenigerErreichbar", { vorher: vorher.alle, nachher: nachher.alle, erreichbarVorher: vorher.erreichbar, erreichbarNachher: nachher.erreichbar }) : "",
+        dahinter ? t("editor.flaeche.wenigerDahinter", { n: dahinter }) : "",
+      ].filter(Boolean).join(" "));
       bestaetigen.hidden = false;
       bestaetigen.focus();
     });

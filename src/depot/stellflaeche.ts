@@ -78,6 +78,28 @@ export function stellflaechenMuster(
   return { plaetze: plaetze.map((p, i) => ({ ...p, nr: i + 1 })), gassen: gassenR, ungenutzt };
 }
 
+/** Stelle, an der eine Gasse an Tor oder Fahrweg grenzen kann: diese Seite des Rechtecks. */
+export interface Gassenrand {
+  r: Rechteck;
+  seite: Seite;
+}
+
+/**
+ * Längsseite der letzten Gasse, wenn zwischen ihr und dem Rand der Fläche keine Reihe liegt (A3d-29), sonst null. Das
+ * Rechteck ist die Gasse mit dem ungenutzten Streifen daneben (`streifen`, auch 0 m breit), die Seite liegt am Rand. Muster
+ * und ungenutzte Fläche ändern sich dadurch nicht.
+ */
+export function offeneLaengsseite(r: Rechteck, m: FlaechenMuster, platzLangM: number, reihen: Reihen): (Gassenrand & { gasse: number; streifen: Rechteck }) | null {
+  const gasse = m.gassen.length - 1, g = m.gassen[gasse];
+  if (!g) return null;
+  const inX = reihen === "y", rest = inX ? r.x + r.b - g.x - g.b : r.y + r.t - g.y - g.t;
+  // Hinter der Gasse einer Doppelreihe ist immer Platz für eine Reihe, hinter der einer einzelnen Reihe nie
+  if (rest >= platzLangM - 1e-6) return null;
+  return inX
+    ? { gasse, seite: "o", r: { ...g, b: g.b + rest }, streifen: { ...g, x: g.x + g.b, b: rest } }
+    : { gasse, seite: "s", r: { ...g, t: g.t + rest }, streifen: { ...g, y: g.y + g.t, t: rest } };
+}
+
 /**
  * Tiefen, die eine Fläche ohne Weg haben darf (A3d-28): eine Platzlänge für eine Reihe, zwei für zwei Reihen Rücken an
  * Rücken, jeweils auf ganze Meter aufgerundet. Die Tiefe liegt quer zu den Reihen (`reihenTiefe`).
