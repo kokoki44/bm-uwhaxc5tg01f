@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
-import { analysiereHof, analysierePlaetze, fuhrparkGrenze, platzErreichbar, type AnalyseSpeicher } from "../src/depot/analyse";
+import { analysiereHof, analysierePlaetze, fuhrparkGrenze, platzErreichbar, type AnalyseSpeicher, type HofAnalyse } from "../src/depot/analyse";
 import { bauen, baueLadestation, HofLadeFehler, ladeHof, neuerHof, serialisiereHof, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext } from "../src/depot/hof";
 import { ueberlappt, type Rechteck, type Seite } from "../src/depot/rechteck";
 import { tiefenOhneWeg, type Reihen } from "../src/depot/stellflaeche";
@@ -285,12 +285,18 @@ describe("Fläche ohne Weg: Busse", () => {
     for (let lauf = 0; lauf < 60; lauf++) {
       const w = welt(WEG);
       let bus = 1;
-      const lage = (h: Betriebshof, belegt: Belegung[]) => {
-        const a = an(h);
-        return new Map(belegt.map((b) => [b.busId, { ohneWeg: !!h.bauteile.find((x) => x.id === b.platz.id)?.ohneWeg, frei: platzFrei(h, a, belegt, SOLO, b.platz, cfg, b.busId), platz: platzVon(a, b.platz) }]));
+      const lage = (h: Betriebshof, a: HofAnalyse, belegt: Belegung[]) =>
+        new Map(belegt.map((b) => [b.busId, { ohneWeg: !!h.bauteile.find((x) => x.id === b.platz.id)?.ohneWeg, frei: platzFrei(h, a, belegt, SOLO, b.platz, cfg, b.busId), platz: platzVon(a, b.platz) }]));
+      // Der Stand nach einem Schritt ist der Stand vor dem nächsten: nur einmal rechnen, und nur neu, wenn sich Hof, Umzüge oder Busse geändert haben
+      let gemerkt: { inhalt: string; a: HofAnalyse; belegt: Belegung[]; lage: ReturnType<typeof lage> } | null = null;
+      const stand = () => {
+        const inhalt = JSON.stringify([w.plan.hof, w.plan.umzuege, w.gebaut, w.busse]);
+        if (gemerkt?.inhalt === inhalt) return gemerkt;
+        const a = an(w.plan.hof), belegt = geplanteBelegung(w.plan, w.k);
+        return (gemerkt = { inhalt, a, belegt, lage: lage(w.plan.hof, a, belegt) });
       };
       for (let i = 0; i < 30; i++) {
-        const belegtVorher = geplanteBelegung(w.plan, w.k), vorher = lage(w.plan.hof, belegtVorher), h = w.plan.hof, was = z(20);
+        const { a: aVorher, belegt: belegtVorher, lage: vorher } = stand(), h = w.plan.hof, was = z(20);
         const flaechen = h.bauteile.filter((b) => b.typ === "stellflaeche");
         let zukauf = false, abriss = false;
         if (was < 6) {
@@ -310,7 +316,7 @@ describe("Fläche ohne Weg: Busse", () => {
           zukauf = true;
           if (planKaufeZu(w.plan, w.k, (["n", "o", "s"] as Seite[])[z(3)], 5).ok) zahl.zukauf++;
         } else if (was < 16) {
-          const alle = freiePlaetze(h, an(h), belegtVorher, SOLO, cfg);
+          const alle = freiePlaetze(h, aVorher, belegtVorher, SOLO, cfg);
           const p = alle.length ? alle[z(alle.length)].platz : null;
           if (p?.art === "flaeche" && planBaueLadestation(w.plan, w.k, p).ok) zahl.stationen++;
         } else if (was < 17) {
@@ -325,7 +331,7 @@ describe("Fläche ohne Weg: Busse", () => {
           w.plan = neuerPlan(w.gebaut);
           continue;
         }
-        const nachher = lage(w.plan.hof, geplanteBelegung(w.plan, w.k));
+        const { a, lage: nachher } = stand();
         for (const [id, v] of vorher) {
           const n = nachher.get(id)!, was2 = JSON.stringify({ lauf, i, was, id, v, n });
           if (v.frei && !zukauf) expect(n.frei, was2).toBe(true);
@@ -333,7 +339,7 @@ describe("Fläche ohne Weg: Busse", () => {
           if (v.ohneWeg) expect(n.platz, was2).toEqual(v.platz);
         }
         // Keine zwei Plätze überlappen, keine Fläche ohne Weg hat Merkmale oder ist Teil eines Verbunds
-        const a = an(w.plan.hof), alle = [...a.flaechen.values()].flatMap((f) => f.muster.plaetze);
+        const alle = [...a.flaechen.values()].flatMap((f) => f.muster.plaetze);
         if (i % 10 === 0) expect(alle.some((p, j) => alle.some((q, m) => m > j && ueberlappt(p, q)))).toBe(false);
         for (const b of w.plan.hof.bauteile) if (b.ohneWeg) expect([a.verbundVon.get(b.id)!.teile, b.eigenstaendig, b.reihenFest, b.gasseM, a.nichtVerschmolzenGrund.has(b.id)]).toEqual([[b.id], undefined, undefined, undefined, false]);
       }
