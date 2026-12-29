@@ -242,11 +242,20 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     kopf.setzeKontostand(sp.kontostandEur);
     aktualisiereEditor();
   };
+  // Kauf, Verkauf, Lackieren, Umsetzen und Ähnliches stehen sofort im Spielstand, nicht erst mit dem nächsten Takt.
+  // Erst zeigen, dann speichern: Der offene Editor kann dabei seinen Plan anpassen.
+  const kontoGeaendert = () => {
+    zeigeKonto();
+    void speichern();
+  };
   const ui: SpielUi = {
     spiel: sp,
     k: spielKontext,
-    kontoGeaendert: zeigeKonto,
-    fuhrparkGeaendert: aktualisiereEditor,
+    kontoGeaendert,
+    fuhrparkGeaendert: () => {
+      aktualisiereEditor();
+      void speichern();
+    },
     betriebshof: () => (sp.betriebshof ? hofEditor() : oeffneStandortliste(standortKontext)),
   };
   const lu = baueLinienUi({ ...ui, map, world, sim, modelle });
@@ -265,7 +274,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     map,
     world,
     spiel: sp,
-    kontoGeaendert: zeigeKonto,
+    kontoGeaendert,
     gekauft: () => hofEditor(),
   };
   const hofAufKarte = () => {
@@ -286,6 +295,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
       spiel: sp,
       ctx: hofKontext,
       world,
+      // Speichert nicht noch einmal: Der Kauf meldet auch planGeaendert
       kontoGeaendert: zeigeKonto,
       planGeaendert: () => void speichern(),
       geschlossen: () => (hofAufKarte(), map.resize()),
@@ -305,7 +315,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
   zeichneKarte();
   void berechne();
 
-  // Automatisch speichern (minimaler Autosave bis Etappe 4b, ohne eigene Oberfläche): in festen Abständen und beim Verlassen
+  // Automatisch speichern (minimaler Autosave bis Etappe 4b, ohne eigene Oberfläche): nach Aktionen, in festen Abständen und beim Verlassen
   const autosave = store && new Autosave(store, config.storage.autosaveSlot);
   const speichern = async (): Promise<boolean> => {
     if (!store || !autosave) return false;
