@@ -91,3 +91,39 @@ test("30 s ohne Fortschritt: Hinweis mit Knopf, das Laden läuft weiter und wird
   await imSpiel(page, "Warte Test");
   expect(versuche.welt).toBe(1);
 });
+
+// Koko, 29.12.2026: Dieselbe Aufsicht gilt für den Fahrzeugkatalog und die Optionsdatei, die schon vor der Einrichtung laden
+for (const [name, muster, text] of [["Fahrzeugkatalog", /fahrzeugkatalog[^/]*\.xlsx$/, "Fahrzeugkatalog wird gelesen"], ["Optionsdatei", /optionen[^/]*\.xlsx$/, "Optionsdatei wird gelesen"]] as const)
+  test(`${name} antwortet nicht: Hinweis nach 30 s, der zweite Versuch startet das Spiel einmal`, async ({ page }) => {
+    test.setTimeout(120000);
+    await page.clock.install();
+    let versuche = 0, spaet = async () => {};
+    await page.route(muster, async (r) => {
+      if (++versuche > 1) return r.continue();
+      // Die erste Antwort kommt erst nach dem zweiten Versuch, dann ist die Anfrage schon abgebrochen
+      await new Promise<void>((ok) => (spaet = async () => ok()));
+      await r.continue().catch(() => {});
+    });
+    await beginne(page, "Datei Test");
+    const laden = page.getByTestId("laden"), hinweis = laden.getByTestId("laden-hinweis");
+    await expect(laden.locator("#laden-text")).toHaveText(text, { timeout: 60000 });
+    await expect(hinweis).toBeHidden();
+    await page.clock.fastForward(31000);
+    await expect(hinweis).toContainText("Seit 30 Sekunden gibt es keinen Fortschritt. Das Laden läuft weiter.");
+    expect(versuche).toBe(1);
+    await laden.getByTestId("laden-erneut").dblclick();
+    await imSpiel(page, "Datei Test");
+    await spaet();
+    expect(versuche).toBe(2);
+    // Die Datei ist wirklich gelesen, die abgebrochene erste Anfrage hinterlässt keinen Fehler
+    await expect(page.getByTestId("fenster-katalog")).toBeVisible();
+    await expect(page.getByText(/keine lesbare Excel-Datei|ließ sich nicht lesen/)).toHaveCount(0);
+  });
+
+test("Lässt sich der Fahrzeugkatalog gar nicht laden, startet das Spiel wie bisher und nennt den Fehler", async ({ page }) => {
+  test.setTimeout(120000);
+  await page.route(/fahrzeugkatalog[^/]*\.xlsx$/, (r) => r.abort());
+  await beginne(page, "Fehler Test");
+  await imSpiel(page, "Fehler Test");
+  await expect(page.getByTestId("katalog-fehler")).toContainText("Der Fahrzeugkatalog ist keine lesbare Excel-Datei");
+});

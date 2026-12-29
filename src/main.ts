@@ -41,7 +41,7 @@ import { h } from "./ui/dom";
 import { baueKopfleiste } from "./ui/header";
 import { aktionFuer, Zeitsteuerung } from "./ui/keys";
 import { zeigeLaden, zeigeSetup, type Ladeanzeige } from "./ui/setup";
-import { starteBeaufsichtigt } from "./ui/start";
+import { starteBeaufsichtigt, vorab } from "./ui/start";
 import { oeffneFenster, schliesseFenster } from "./ui/windows";
 import type { WeltAntwort, WeltAuftrag } from "./world/worker";
 import type { World } from "./world/world";
@@ -51,16 +51,16 @@ const status = document.getElementById("status")!;
 const zeilen: Record<string, string> = { welt: "", daten: "", katalog: "", sim: "", speicher: "" };
 
 // Fahrzeugkatalog direkt aus der xlsx-Datei lesen (in App und Web gleich), parallel zur Einrichtung
-const katalogLaden: Promise<KatalogErgebnis> = fetch(katalogUrl)
+const ladeKatalogdatei = vorab<KatalogErgebnis>((signal) => fetch(katalogUrl, { signal })
   .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
   // ExcelJS ist groß, deshalb als eigenes Teilpaket nachgeladen
   .then(async (b) => (await import("./catalog/katalog")).ladeKatalog(b, config.catalog))
-  .catch((e: unknown) => ({ modelle: [], meldungen: [{ schwere: "fehler" as const, code: "dateiUnlesbar" as const, wert: String(e) }], zeilenGesamt: 0 }));
+  .catch((e: unknown) => ({ modelle: [], meldungen: [{ schwere: "fehler" as const, code: "dateiUnlesbar" as const, wert: String(e) }], zeilenGesamt: 0 })));
 // Optionsdatei (Ausstattung beim Neukauf), genauso direkt gelesen
-const optionenLaden: Promise<OptionenErgebnis> = fetch(optionenUrl)
+const ladeOptionsdatei = vorab<OptionenErgebnis>((signal) => fetch(optionenUrl, { signal })
   .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
   .then(async (b) => (await import("./catalog/optionen")).ladeOptionen(b, config.optionen))
-  .catch((e: unknown) => ({ optionen: [], meldungen: [{ schwere: "fehler" as const, code: "dateiUnlesbar" as const, wert: String(e) }] }));
+  .catch((e: unknown) => ({ optionen: [], meldungen: [{ schwere: "fehler" as const, code: "dateiUnlesbar" as const, wert: String(e) }] })));
 const zeigen = () => (status.innerText = Object.values(zeilen).filter(Boolean).join("\n"));
 
 const map = createMap("map");
@@ -163,8 +163,10 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
   const { world, antwort } = ergebnis;
 
   // Spielstand laden (Weiterspielen) oder neues Spiel. Der Katalog muss dafür bekannt sein.
-  const katalog = await katalogLaden;
-  const optionen = await optionenLaden;
+  const zurueck = () => void starteEinrichtung();
+  const katalog = await ladeKatalogdatei(laden, t("laden.katalog"), 0.95, zurueck);
+  const optionen = katalog && (await ladeOptionsdatei(laden, t("laden.optionen"), 0.95, zurueck));
+  if (!katalog || !optionen) return;
   const ladeHinweise: LadeHinweis[] = [];
   if (weiter) {
     try {

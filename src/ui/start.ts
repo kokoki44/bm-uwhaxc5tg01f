@@ -78,3 +78,27 @@ export function starteBeaufsichtigt<T>(laden: Ladeanzeige, starte: (v: Versuch<T
     beginne();
   });
 }
+
+/**
+ * Lädt eine Datei sofort, noch vor der Einrichtung, und liefert die Funktion, mit der das Ladefenster auf sie wartet:
+ * unter derselben Aufsicht wie die Programmteile (A3d-33). Die Uhr läuft erst, wenn jemand wartet. Der erste Versuch ist der
+ * schon laufende, erst "Erneut versuchen" bricht ihn ab und lädt neu. Ein Fehler beim Lesen ist Sache von `lade`.
+ */
+export function vorab<T>(lade: (abbruch: AbortSignal) => Promise<T>): (laden: Ladeanzeige, text: string, anteil: number, zurueck: () => void) => Promise<T | null> {
+  const beginne = () => {
+    const abbruch = new AbortController();
+    return { abbruch, ergebnis: lade(abbruch.signal) };
+  };
+  let lauf = beginne();
+  return (laden, text, anteil, zurueck) => {
+    let erster = true;
+    return starteBeaufsichtigt<T>(laden, (v) => {
+      if (!erster) lauf = beginne();
+      erster = false;
+      const { abbruch, ergebnis } = lauf;
+      v.fortschritt(text, anteil);
+      ergebnis.then((e) => v.fertig(e), () => v.ausfall());
+      return () => abbruch.abort();
+    }, zurueck);
+  };
+}

@@ -35,6 +35,8 @@
   "laden.nachfrage": "Nachfragegitter wird berechnet",
   "laden.gebiete": "Gebiete werden eingeteilt",
   "laden.standorte": "Standorte für Betriebshöfe werden gesucht",
+  "laden.katalog": "Fahrzeugkatalog wird gelesen",
+  "laden.optionen": "Optionsdatei wird gelesen",
   "laden.simulation": "Simulation wird gestartet",
   "laden.keinFortschritt": "Seit {s} Sekunden gibt es keinen Fortschritt. Das Laden läuft weiter. Du kannst warten oder es erneut versuchen.",
   "laden.erneut": "Erneut versuchen",
