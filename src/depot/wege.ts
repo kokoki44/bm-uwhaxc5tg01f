@@ -1,6 +1,6 @@
 import type { BetriebshofConfig } from "../config";
 import type { HofAnalyse } from "./analyse";
-import { BEFAHRBAR, BUSANLAGE, BUSPLATZ, type Bauteil, type Betriebshof } from "./hof";
+import { BEFAHRBAR, BUSANLAGE, BUSPLATZ, ladestationen, type Bauteil, type Betriebshof } from "./hof";
 import { seitenTiefe } from "./rechteck";
 
 /** Weg eines Busses vom Tor zu einem Bauteil, auf dem 1-m-Raster über Tor und Fahrwege. */
@@ -17,6 +17,7 @@ export interface HofPauschal {
   zurWerkstattS: number | null;
   zurWaschanlageS: number | null;
   zurTankstelleS: number | null;
+  /** Ladeplätze und Stellplätze mit Ladestation. */
   zumLadeplatzS: number | null;
 }
 
@@ -224,8 +225,8 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
       flaechenPlaetze.set(`${fl.id}:${pl.nr}`, { laengeM: best, fahrzeitS: best / ms, punkte });
     }
 
-  const mittel = (typen: string[], extra: Weg[] = []) => {
-    const z = [...hof.bauteile.filter((b) => typen.includes(b.typ) && je.has(b.id)).map((b) => je.get(b.id)!.fahrzeitS), ...extra.map((w) => w.fahrzeitS)];
+  const mittel = (typen: string[], extra: Weg[] = [], auch: (b: Bauteil) => boolean = () => false) => {
+    const z = [...hof.bauteile.filter((b) => (typen.includes(b.typ) || auch(b)) && je.has(b.id)).map((b) => je.get(b.id)!.fahrzeitS), ...extra.map((w) => w.fahrzeitS)];
     return z.length ? z.reduce((s, v) => s + v, 0) / z.length : null;
   };
   return {
@@ -236,7 +237,7 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
       zurWerkstattS: mittel(["werkstatt"]),
       zurWaschanlageS: mittel(["waschanlage"]),
       zurTankstelleS: mittel(["tankstelle"]),
-      zumLadeplatzS: mittel(["ladeplatz"]),
+      zumLadeplatzS: mittel(["ladeplatz"], [], (b) => ladestationen(b) > 0),
     },
   };
 }

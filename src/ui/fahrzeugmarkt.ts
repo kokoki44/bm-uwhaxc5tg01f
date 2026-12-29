@@ -16,11 +16,12 @@ import { oeffneFenster } from "./windows";
 
 type Reiter = "neu" | "gebraucht";
 
-/** Text zu einem Platz im Hof. */
-/** Text zu einem Platz; auf einer Stellplatzfläche mit der Platznummer aus der Analyse des Hofs (A3d-11). */
+/** Text zu einem Platz; aus der Analyse des Hofs kommen die Platznummer auf einer Stellplatzfläche (A3d-11) und die Ladestation (A3d-25). */
 export function platzText(p: PlatzRef, a?: HofAnalyse | null): string {
   if (p.art === "flaeche") return t("platz.flaeche", { flaeche: p.id, nr: (a && platzNummer(a, p)) ?? t("platz.nrUnbekannt") });
-  return t(p.art === "halle" ? "platz.halle" : "platz.stellplatz", { nr: p.id });
+  if (p.art === "halle") return t("platz.halle", { nr: p.id });
+  const k = a?.kapazitaet.get(p.id), platz = t("platz.stellplatz", { nr: p.id });
+  return k?.art === "stellplatz" && k.ladeleistungKw !== undefined ? t("station.eintrag", { eintrag: platz, kw: k.ladeleistungKw }) : platz;
 }
 
 /** Meldung zu einem Kauffehler. */

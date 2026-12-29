@@ -266,6 +266,7 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Tests:
 3. Klick auf eine Zelle (A3d-23): Ein Klick auf eine freie Zelle trägt x und y bei "Bauen mit Eingabe" ein und zeigt das gewählte Bauteil dort als Vorschau, die beim Tippen mitläuft. Enter baut. Ein leicht verwackelter Klick baut kein winziges Rechteck mehr. Die Rasterlinien passen jetzt auch nach einem Zukauf im Westen oder Norden zu den Stellen, an denen gebaut wird.
 4. Planen und einmal kaufen (A3d-24), Rechenkern (`src/fleet/plan.ts`): Planen an einer Kopie, Kosten, Kauf, Rückgängig, Prüfung der Busse, Speichern.
 5. Der Editor arbeitet mit dem Plan (A3d-24): Bau, Abriss, Zukauf und Änderungen an Flächen und Ladeplätzen sind zuerst nur geplant. Eine Leiste unten zeigt laufend neue Teile, Zukauf, Erstattung, Summe und Kontostand danach, dazu "Kauf bestätigen", "Letzten Schritt rückgängig" und "Plan verwerfen". Erst der Kauf bucht einmal ab. Der Plan bleibt beim Schließen und Neuladen erhalten; bis zum Kauf nutzt das übrige Spiel den gebauten Hof.
+6. Ladestation am einzelnen Stellplatz (A3d-25): Stellplatz auswählen, "Ladestation einbauen" (75.000 €), Leistung einstellen, wieder ausbauen; alles über den Plan. Der Platz bleibt ein normaler Stellplatz. Gekennzeichnet in der Draufsicht, in der Liste und beim Umsetzen von Bussen. Die Übersicht zählt Ladeplätze und Stationen zusammen als Ladepunkte.
 
 ## Merkposten für spätere Etappen
 

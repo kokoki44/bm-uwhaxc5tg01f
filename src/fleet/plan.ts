@@ -5,7 +5,7 @@ import {
 } from "./plaetze";
 import { analysiereHof, teilabrissLaesstMindestmass } from "../depot/analyse";
 import {
-  abreissen, baukostenEur, ladeHof, setzeLadeleistung, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type ZukaufFehler,
+  abreissen, baueLadestation, baueLadestationAus, ladeHof, ladestationen, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type ZukaufFehler,
 } from "../depot/hof";
 import { enthaelt, flaecheM2, type Rechteck, type Seite } from "../depot/rechteck";
 
@@ -51,9 +51,12 @@ export interface PlanKontext {
 const cent = (x: number) => Math.round(x * 100) / 100;
 /** Geplant werden darf über den Kontostand hinaus. */
 const ohneGrenze = (): Kasse => ({ kontostandEur: Infinity });
-const gleich = (a: object, b: object): boolean => {
+/** Gleicher Inhalt, auch in Listen und Objekten darin; ein fehlendes Feld gilt wie `undefined`. */
+const gleich = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
   const p = a as Record<string, unknown>, q = b as Record<string, unknown>;
-  return [...new Set([...Object.keys(p), ...Object.keys(q)])].every((k) => p[k] === q[k]);
+  return [...new Set([...Object.keys(p), ...Object.keys(q)])].every((k) => gleich(p[k], q[k]));
 };
 const gleicheLage = (a: Bauteil, b: Bauteil) => a.typ === b.typ && a.x === b.x && a.y === b.y && a.b === b.b && a.t === b.t;
 
@@ -84,15 +87,14 @@ export interface PlanKosten {
   summeEur: number;
 }
 
-/** Erstattung für ein gebautes Teil, je Teil gerundet wie in `abreissen`. */
-const erstattung = (b: Bauteil, cfg: BetriebshofConfig) => cent(baukostenEur(b.typ, b, cfg) * cfg.abrissErstattung);
-
 export function planKosten(plan: HofPlan, gebaut: Betriebshof, cfg: BetriebshofConfig): PlanKosten {
-  const { neu, entfernt } = planUnterschied(plan, gebaut);
-  const neuEur = cent(neu.reduce((s, b) => s + baukostenEur(b.typ, b, cfg), 0));
+  // Auch an einem Teil, das bleibt, kann etwas zu bezahlen sein: ein- oder ausgebaute Ladestationen
+  const vorher = new Map(gebaut.bauteile.map((b) => [b.id, b])), nachher = new Map(plan.hof.bauteile.map((b) => [b.id, b]));
+  const posten = [...new Set([...vorher.keys(), ...nachher.keys()])].map((id) => umbauEur(vorher.get(id) ?? null, nachher.get(id) ?? null, cfg));
+  const neuEur = cent(posten.reduce((s, x) => s + x.neuEur, 0));
   // Der Kaufpreis des Grundstücks enthält jeden Zukauf schon auf den Cent gerundet
   const zukaufEur = cent(plan.hof.grundstueck.kaufpreisEur - gebaut.grundstueck.kaufpreisEur);
-  const erstattungEur = cent(entfernt.reduce((s, b) => s + erstattung(b, cfg), 0));
+  const erstattungEur = cent(posten.reduce((s, x) => s + x.erstattungEur, 0));
   return { neuEur, zukaufEur, erstattungEur, summeEur: cent(neuEur + zukaufEur - erstattungEur) };
 }
 
@@ -228,7 +230,7 @@ export function planReisseAb(
     wendeSchutzAn(hof, abriss);
     abreissen(hof, ohneGrenze(), id, k.ctx.cfg);
     const gebaut = k.gebaut.bauteile.find((b) => b.id === id);
-    return { ok: true, geplant: !gebaut, erstattungEur: gebaut ? erstattung(gebaut, k.ctx.cfg) : 0, umgesetzt: anzahlUmgesetzt(abriss.umzug, belegt), ...loese(plan, k, abriss) };
+    return { ok: true, geplant: !gebaut, erstattungEur: gebaut ? umbauEur(gebaut, null, k.ctx.cfg).erstattungEur : 0, umgesetzt: anzahlUmgesetzt(abriss.umzug, belegt), ...loese(plan, k, abriss) };
   });
 }
 
@@ -255,6 +257,29 @@ export function planAendereFlaeche(
 
 export function planSetzeLadeleistung(plan: HofPlan, k: PlanKontext, id: number, kw: number): boolean {
   return schritt(plan, k.ctx.cfg, () => setzeLadeleistung(plan.hof, id, kw, k.ctx.cfg));
+}
+
+/** Der Stellplatz im gebauten Hof, wenn er dort schon eine gekaufte Ladestation hat. */
+const mitGekaufter = (k: PlanKontext, id: number) => k.gebaut.bauteile.find((b) => b.id === id && ladestationen(b) > 0);
+
+/**
+ * Plant eine Ladestation am Stellplatz (A3d-25). War der Ausbau einer gekauften geplant, bleibt sie mit ihrer Leistung
+ * einfach drin, das kostet nichts.
+ */
+export function planBaueLadestation(plan: HofPlan, k: PlanKontext, id: number): { ok: true; kostenEur: number } | { ok: false; fehler: "unbekannt" | "vorhanden" } {
+  return schritt(plan, k.ctx.cfg, () => {
+    const alt = mitGekaufter(k, id), e = baueLadestation(plan.hof, ohneGrenze(), id, k.ctx.cfg, alt?.ladeleistungKw);
+    if (e.ok) return { ok: true, kostenEur: alt ? 0 : e.kostenEur };
+    return { ok: false, fehler: e.fehler === "vorhanden" ? "vorhanden" : "unbekannt" };
+  });
+}
+
+/** Plant den Ausbau. `geplant`: Die Station war noch nicht gekauft und kostet nichts, sonst nennt `erstattungEur`, was der Ausbau beim Kauf bringt. */
+export function planBaueLadestationAus(plan: HofPlan, k: PlanKontext, id: number): { ok: true; geplant: boolean; erstattungEur: number } | { ok: false; fehler: "unbekannt" } {
+  return schritt(plan, k.ctx.cfg, () => {
+    const eur = baueLadestationAus(plan.hof, ohneGrenze(), id, k.ctx.cfg), gekauft = !!mitGekaufter(k, id);
+    return eur === null ? { ok: false, fehler: "unbekannt" } : { ok: true, geplant: !gekauft, erstattungEur: gekauft ? eur : 0 };
+  });
 }
 
 export type KaufFehler = "leer" | "hofGeaendert" | "busPlatz" | "geldFehlt";

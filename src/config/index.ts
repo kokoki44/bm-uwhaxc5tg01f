@@ -297,7 +297,7 @@ export interface BetriebshofConfig {
      * mit zwei Fingern, Anteil des Ausschnitts je Pfeiltaste, Bewegung in Bildpunkten, die noch als Klick gilt.
      */
     zoom: Record<"minAusschnittM" | "knopfStufe" | "radStufe" | "radZeilePx" | "radHoechstPx" | "aufziehenFaktor" | "verschiebenAnteil" | "klickToleranzPx", number>;
-    farben: Record<"grund" | "grundRand" | "raster" | "bauteilRand" | "text" | "torRand" | "nichtVerbunden" | "auswahl" | "weg" | "geplant", string>;
+    farben: Record<"grund" | "grundRand" | "raster" | "bauteilRand" | "text" | "torRand" | "nichtVerbunden" | "auswahl" | "weg" | "geplant" | "station", string>;
   };
   seitenabstandM: number;
   rangierraumM: number;
@@ -322,6 +322,8 @@ export interface BetriebshofConfig {
   waschDurchsatzProStunde: number;
   betankungMin: number;
   abrissErstattung: number;
+  /** Einbau einer Ladestation am Platz, unabhängig von der Leistung (A3d-25). Beim Ladeplatz steckt sie im Preis je m². */
+  ladestationEur: number;
   ladeleistungKw: { min: number; max: number; standard: number };
   lagereinheitenProM2: number;
   pausenraumGrundM2: number;
@@ -393,6 +395,7 @@ export function validateConfig(c: unknown): Config {
   if (!b || !b.raster?.length || b.raster.some((r) => !(r >= 1) || !Number.isInteger(r)) || !b.raster.includes(b.rasterStandard)) bad("betriebshof.raster (ganze Meter, kleinste Stufe 1 m)");
   if (Math.min(...b.raster) !== 1) bad("betriebshof.raster: kleinste Rastergröße 1 m");
   if (!(b.hofGeschwindigkeitKmh > 0) || !(b.abrissErstattung >= 0 && b.abrissErstattung <= 1)) bad("betriebshof");
+  if (!(b.ladestationEur >= 0)) bad("betriebshof.ladestationEur");
   if (!(b.wendeflaecheMinM > 0)) bad("betriebshof.wendeflaecheMinM");
   if (!Number.isInteger(b.planSchritteMax) || b.planSchritteMax < 1) bad("betriebshof.planSchritteMax");
   if (!Number.isInteger(b.planBusseGenannt) || b.planBusseGenannt < 1) bad("betriebshof.planBusseGenannt");

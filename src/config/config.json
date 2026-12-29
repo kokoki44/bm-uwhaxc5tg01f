@@ -122,7 +122,8 @@
         "nichtVerbunden": "#a4161a",
         "auswahl": "#e8a400",
         "weg": "#c1121f",
-        "geplant": "#0b5394"
+        "geplant": "#0b5394",
+        "station": "#ffe08a"
       }
     },
     "seitenabstandM": 0.9,
@@ -141,6 +142,7 @@
     "abrissErstattung": 0.5,
     "planSchritteMax": 200,
     "planBusseGenannt": 5,
+    "ladestationEur": 75000,
     "ladeleistungKw": { "min": 22, "max": 450, "standard": 150 },
     "lagereinheitenProM2": 1,
     "pausenraumGrundM2": 6,

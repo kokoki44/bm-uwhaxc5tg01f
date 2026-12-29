@@ -1,7 +1,7 @@
 import { config } from "../config";
 import { analysiereHof, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
 import {
-  BAUTEIL_TYPEN, baukostenEur, groessterJeBauart, mindestmass, passtBus, pruefeLage, zukaufHoechstM, zukaufKostenEur,
+  BAUTEIL_TYPEN, BEFAHRBAR, baukostenEur, groessterJeBauart, ladestationen, mindestmass, passtBus, pruefeLage, umbauEur, zukaufHoechstM, zukaufKostenEur,
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext,
 } from "../depot/hof";
 import { platzAbEcke, platzMass, platzUmPunkt, type PlatzLage } from "../depot/platz";
@@ -9,7 +9,7 @@ import { kontakt, type Rechteck, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
 import { aendereFlaeche, hallenplatzJeBus, loeseMerkmale, planeFlaechenAenderung, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
 import {
-  geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
+  geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planBaueLadestation, planBaueLadestationAus, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
   type HofPlan, type KaufPruefung, type PlanKontext, type SchrittFolgen,
 } from "../fleet/plan";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung, type FlaechenMuster } from "../depot/stellflaeche";
@@ -76,7 +76,10 @@ export function kapazitaetText(k: Kapazitaet): string {
   switch (k.art) {
     case "tor": return t("kap.tor");
     case "fahrweg": return t(k.gegenverkehr ? "kap.fahrweg.gegenverkehr" : "kap.fahrweg.einspurig", { m: zahl(cfg.gegenverkehrAbM) });
-    case "stellplatz": return t("kap.stellplatz", { laenge: zahl(k.maxLaengeM), breite: zahl(k.maxBreiteM) });
+    case "stellplatz": {
+      const werte = { laenge: zahl(k.maxLaengeM), breite: zahl(k.maxBreiteM) };
+      return k.ladeleistungKw === undefined ? t("kap.stellplatz", werte) : t("kap.stellplatzStation", { ...werte, kw: k.ladeleistungKw });
+    }
     case "ladeplatz": return t("kap.ladeplatz", { laenge: zahl(k.maxLaengeM), breite: zahl(k.maxBreiteM), kw: k.ladeleistungKw });
     case "halle": return t("kap.halle", { plaetze: k.plaetze, je: Object.entries(k.jeBauart).map(([b, n]) => `${b} ${n}`).join(", ") });
     case "werkstatt": return t("kap.werkstatt", { n: k.arbeitsplaetze });
@@ -513,7 +516,7 @@ export function oeffneEditor(k: EditorKontext): void {
         h("dt", { text: t("editor.sum.abstellplaetze") }), h("dd", { "data-testid": "sum-abstellplaetze", text: t("editor.sum.abstellplaetzeWert", { n: s.abstellplaetze, stell: s.stellplaetze, halle: s.hallenplaetze, flaeche: s.flaechenplaetze }) }),
         h("dt", { text: t("editor.sum.werkstatt") }), h("dd", { "data-testid": "sum-werkstatt", text: String(s.werkstattArbeitsplaetze) }),
         h("dt", { text: t("editor.sum.zapfsaeulen") }), h("dd", { text: String(s.zapfsaeulen) }),
-        h("dt", { text: t("editor.sum.ladepunkte") }), h("dd", { text: String(s.ladepunkte) }),
+        h("dt", { text: t("editor.sum.ladepunkte") }), h("dd", { "data-testid": "sum-ladepunkte", text: String(s.ladepunkte) }),
         h("dt", { text: t("editor.sum.waesche") }), h("dd", { text: String(s.waschBusseJeStunde) }),
         h("dt", { text: t("editor.sum.lager") }), h("dd", { text: String(s.lagereinheiten) }),
         h("dt", { text: t("editor.sum.sozial") }), h("dd", { text: t("editor.sum.sozialWert", { wc: s.toilettenBeschaeftigte, kueche: s.kuechenPlaetze, pause: s.pausenPlaetze }) }),
@@ -522,8 +525,13 @@ export function oeffneEditor(k: EditorKontext): void {
       ),
     );
     const knopfFuer = (b: Bauteil) => {
-      const eintrag = t(analyse.verbunden.has(b.id) ? "editor.listeneintrag" : "editor.listeneintragFehler", { name: bezeichnung(b), b: b.b, t: b.t });
-      const text = neu.has(b.id) ? t("plan.geplant", { eintrag }) : geaendert.has(b.id) ? t("plan.geaendert", { eintrag }) : eintrag;
+      const ohne = t(analyse.verbunden.has(b.id) ? "editor.listeneintrag" : "editor.listeneintragFehler", { name: bezeichnung(b), b: b.b, t: b.t });
+      const eintrag = ladestationen(b) ? t("station.eintrag", { eintrag: ohne, kw: b.ladeleistungKw! }) : ohne;
+      const st = stationImPlan(b);
+      const text = neu.has(b.id) ? t("plan.geplant", { eintrag })
+        : st === "neu" ? t("station.eintragGeplant", { eintrag })
+        : st === "weg" ? t("station.eintragAusbau", { eintrag })
+        : geaendert.has(b.id) ? t("plan.geaendert", { eintrag }) : eintrag;
       const knopf = h("button", { type: "button", class: "listeneintrag", "aria-pressed": String(b.id === ausgewaehlt), "data-testid": `bauteil-${b.id}`, text });
       knopf.addEventListener("click", () => ((ausgewaehlt = b.id), (ausgewaehlterPlatz = null), zeichne()));
       return knopf;
@@ -541,11 +549,73 @@ export function oeffneEditor(k: EditorKontext): void {
     );
     const weg = unterschied.entfernt;
     abrissListe.replaceChildren(
-      ...(neu.size || weg.length ? [h("p", { class: "hilfe", text: t("plan.legende") })] : []),
+      ...(neu.size || weg.length || hof.bauteile.some((b) => ["neu", "weg"].includes(stationImPlan(b) ?? "")) ? [h("p", { class: "hilfe", text: t("plan.legende") })] : []),
       ...(weg.length ? [h("ul", {}, ...weg.map((b) => h("li", { text: t("plan.abriss", { eintrag: t("editor.listeneintrag", { name: bezeichnung(b), b: b.b, t: b.t }) }) })))] : []),
     );
     zeichneAuswahl();
     zukaufInfoSetzen();
+  }
+
+  const gebautesTeil = (id: number) => gebaut.bauteile.find((b) => b.id === id) ?? null;
+
+  /** Ladestation am Platz: gekauft ("da"), nur geplant ("neu"), Ausbau geplant ("weg") oder keine (null). */
+  const stationImPlan = (b: Bauteil): "da" | "neu" | "weg" | null => {
+    const vorher = gebautesTeil(b.id), gekauft = !!vorher && ladestationen(vorher) > 0;
+    return ladestationen(b) ? (gekauft ? "da" : "neu") : gekauft ? "weg" : null;
+  };
+
+  /** Ladestation am ausgewählten Stellplatz ein- oder ausbauen (A3d-25). */
+  function stationsAuswahl(b: Bauteil): Node {
+    const stand = stationImPlan(b);
+    // Nach dem Schritt steht der Knopf nicht mehr da: Der Fokus geht dorthin, wo es weitergeht
+    const fokus = (testid: string) => auswahl.querySelector<HTMLElement>(`[data-testid=${testid}]`)?.focus();
+    if (ladestationen(b)) {
+      const eur = stand === "da" ? umbauEur(gebautesTeil(b.id), { ...gebautesTeil(b.id)!, ladeleistungKw: undefined }, cfg).erstattungEur : 0;
+      const aus = h("button", { type: "button", "data-testid": "station-ausbauen", text: stand === "da" ? t("station.ausbauen", { erstattung: euro(eur) }) : t("station.ausbauenGeplant") });
+      aus.addEventListener("click", () => {
+        const e = planBaueLadestationAus(plan, planKontext, b.id);
+        if (!e.ok) return;
+        aenderung(e.geplant ? t("station.entfernt", { name: bezeichnung(b) }) : t("station.ausgebaut", { name: bezeichnung(b), erstattung: euro(e.erstattungEur) }));
+        fokus("station-einbauen");
+      });
+      return aus;
+    }
+    const ein = h("button", { type: "button", "data-testid": "station-einbauen", text: stand === "weg" ? t("station.behalten") : t("station.einbauen", { kosten: euro(cfg.ladestationEur) }) });
+    ein.addEventListener("click", () => {
+      const e = planBaueLadestation(plan, planKontext, b.id);
+      if (!e.ok) return;
+      aenderung(stand === "weg" ? t("station.bleibt", { name: bezeichnung(b) }) : t("station.geplant", { name: bezeichnung(b), kosten: euro(e.kostenEur) }));
+      fokus("auswahl-ladeleistung");
+    });
+    return ein;
+  }
+
+  /** Kennzeichen der Ladestation: Streifen am Ende des Platzes, das nicht am Fahrweg liegt, auch neben einem Bus zu sehen. */
+  function stationsZeichen(b: Bauteil): SVGElement | null {
+    const stand = stationImPlan(b);
+    if (!stand) return null;
+    const hoch = b.t >= b.b, weg = stand === "weg";
+    const zufahrt = new Set(hof.bauteile.filter((x) => BEFAHRBAR.includes(x.typ)).map((x) => kontakt(b, x)?.seite));
+    const dicke = Math.min(cfg.rangierraumM, (hoch ? b.t : b.b) / 4);
+    const s: Rechteck = hoch
+      ? { x: b.x, y: zufahrt.has("n") && !zufahrt.has("s") ? b.y + b.t - dicke : b.y, b: b.b, t: dicke }
+      : { x: zufahrt.has("w") && !zufahrt.has("o") ? b.x + b.b - dicke : b.x, y: b.y, b: dicke, t: b.t };
+    const g = NS("g", { "data-station": stand, "data-testid": weg ? "station-weg" : "station-zeichen", "pointer-events": "none" });
+    g.append(NS("rect", {
+      x: s.x, y: s.y, width: s.b, height: s.t, fill: Z.station, "fill-opacity": weg ? 0.35 : 1, "vector-effect": "non-scaling-stroke",
+      stroke: stand === "neu" ? Z.geplant : Z.bauteilRand, "stroke-width": stand === "neu" ? 2.5 : 1, ...(stand === "da" ? {} : { "stroke-dasharray": stand === "neu" ? "7 5" : "2 3" }),
+    }));
+    if (weg) {
+      const linie = (y1: number, y2: number) => NS("line", { x1: s.x, y1, x2: s.x + s.b, y2, stroke: Z.bauteilRand, "stroke-width": 1, "stroke-dasharray": "2 3", "vector-effect": "non-scaling-stroke" });
+      g.append(linie(s.y, s.y + s.t), linie(s.y + s.t, s.y));
+      return g;
+    }
+    const inhalt = t("station.zeichen", { kw: b.ladeleistungKw! }), x = s.x + s.b / 2, y = s.y + s.t / 2;
+    const groesse = Math.min(dicke * 0.75, ((hoch ? s.b : s.t) * 0.9) / (inhalt.length * 0.7));
+    const text = NS("text", { x, y, style: `font-size: min(${groesse}px, var(--schrift-max))`, "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text, ...(hoch ? {} : { transform: `rotate(-90 ${x} ${y})` }) });
+    text.textContent = inhalt;
+    g.append(text);
+    return g;
   }
 
   function zeichneAuswahl() {
@@ -577,7 +647,7 @@ export function oeffneEditor(k: EditorKontext): void {
       const anb = s ? torAnbindung(hof, b.id, s, k.world.network, config.grundstueck) : null;
       zeilen.push(h("p", { "data-testid": "auswahl-anbindung", text: anb ? t("editor.anbindung", { m: zahl(anb.distM), strasse: anb.strasse || t("grundstueck.ohneName") }) : t("editor.keineAnbindung") }));
     }
-    if (b.typ === "ladeplatz") {
+    if (b.typ === "ladeplatz" || ladestationen(b)) {
       const kw = h("input", { id: "e-kw", type: "number", min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max, step: 1, value: b.ladeleistungKw ?? cfg.ladeleistungKw.standard, "data-testid": "auswahl-ladeleistung" });
       kw.addEventListener("change", () => {
         if (planSetzeLadeleistung(plan, planKontext, b.id, Number(kw.value))) aenderung();
@@ -585,7 +655,9 @@ export function oeffneEditor(k: EditorKontext): void {
       });
       zeilen.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-kw", text: t("editor.ladeleistung") }), kw));
     }
-    const erstattung = baukostenEur(b.typ, b, cfg) * cfg.abrissErstattung;
+    if (b.typ === "stellplatz") zeilen.push(stationsAuswahl(b));
+    // Was zurückkommt, hängt am gebauten Teil: Eine nur geplante Ladestation bringt nichts
+    const erstattung = umbauEur(gebautesTeil(b.id), null, cfg).erstattungEur;
     const abriss = h("button", { type: "button", "data-testid": "auswahl-abreissen", text: neu ? t("plan.entfernen") : t("editor.abreissen", { erstattung: euro(erstattung) }) });
     abriss.addEventListener("click", () => {
       const e = planReisseAb(plan, planKontext, b.id);
@@ -824,6 +896,11 @@ export function oeffneEditor(k: EditorKontext): void {
       nr.textContent = bus.flottennummer;
       g.append(nr);
       svg.append(g);
+    }
+    // Ladestationen über den Bussen, damit sie auch am belegten Platz zu sehen sind
+    for (const b of hof.bauteile) {
+      const g = stationsZeichen(b);
+      if (g) svg.append(g);
     }
     const w = ausgewaehlterPlatz ? wege.flaechenPlaetze.get(ausgewaehlterPlatz) : ausgewaehlt !== null ? wege.je.get(ausgewaehlt) : undefined;
     if (w) {

@@ -37,7 +37,8 @@ export interface HofMeldung {
 export type Kapazitaet =
   | { art: "tor"; busseJeDurchfahrt: 1 }
   | { art: "fahrweg"; gegenverkehr: boolean }
-  | { art: "stellplatz"; busse: 1; maxLaengeM: number; maxBreiteM: number }
+  /** `ladeleistungKw` nur mit Ladestation (A3d-25). */
+  | { art: "stellplatz"; busse: 1; maxLaengeM: number; maxBreiteM: number; ladeleistungKw?: number }
   | { art: "ladeplatz"; ladepunkte: 1; maxLaengeM: number; maxBreiteM: number; ladeleistungKw: number }
   | { art: "halle"; plaetze: number; jeBauart: Record<string, number> }
   | { art: "werkstatt"; arbeitsplaetze: number }
@@ -339,7 +340,7 @@ export function kapazitaetVon(b: Bauteil, zugang: Kontakt[], ctx: HofKontext): K
     case "fahrweg":
       return { art: "fahrweg", gegenverkehr: kurz >= cfg.gegenverkehrAbM - EPS };
     case "stellplatz":
-      return { art: "stellplatz", busse: 1, maxLaengeM: lang - cfg.rangierraumM, maxBreiteM: kurz - cfg.seitenabstandM };
+      return { art: "stellplatz", busse: 1, maxLaengeM: lang - cfg.rangierraumM, maxBreiteM: kurz - cfg.seitenabstandM, ...(b.ladeleistungKw !== undefined ? { ladeleistungKw: b.ladeleistungKw } : {}) };
     case "ladeplatz":
       return { art: "ladeplatz", ladepunkte: 1, maxLaengeM: lang - cfg.rangierraumM, maxBreiteM: kurz - cfg.seitenabstandM, ladeleistungKw: b.ladeleistungKw ?? cfg.ladeleistungKw.standard };
     case "halle": {
@@ -802,8 +803,10 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   for (const v of verbuende) {
     if (!v.teile.some((id) => verbunden.has(id))) continue;
     const k = verbundKapazitaet.get(v.id)!;
-    if (k.art === "stellplatz") summe.stellplaetze++;
-    else if (k.art === "halle") summe.hallenplaetze += k.plaetze;
+    if (k.art === "stellplatz") {
+      summe.stellplaetze++;
+      if (k.ladeleistungKw !== undefined) summe.ladepunkte++;
+    } else if (k.art === "halle") summe.hallenplaetze += k.plaetze;
     else if (k.art === "stellflaeche") summe.flaechenplaetze += flaechen.get(v.id)?.erreichbar ?? 0;
     else if (k.art === "werkstatt") summe.werkstattArbeitsplaetze += k.arbeitsplaetze;
     else if (k.art === "tankstelle") summe.zapfsaeulen += k.zapfsaeulen;
