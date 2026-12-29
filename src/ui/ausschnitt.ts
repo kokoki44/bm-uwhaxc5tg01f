@@ -22,6 +22,15 @@ export function grenzen(hof: Rechteck, seitenverhaeltnis: number, z: Pick<Zeichn
   return { hof, ganz, minT: Math.min(t, z.zoom.minAusschnittM * Math.max(1, 1 / seitenverhaeltnis)) };
 }
 
+/**
+ * Nordwestecke der Zelle, in der ein Punkt steht: abgerundet auf Vielfache des Rasters wie die Linien und das Ziehen, am
+ * Rand auf das Grundstück gekürzt (A3d-23). Außerhalb des Grundstücks null.
+ */
+export function zelleAn([x, y]: readonly [number, number], raster: number, f: Rechteck): [number, number] | null {
+  if (x < f.x || y < f.y || x >= f.x + f.b || y >= f.y + f.t) return null;
+  return [Math.max(f.x, Math.floor(x / raster) * raster), Math.max(f.y, Math.floor(y / raster) * raster)];
+}
+
 /** Holt einen Ausschnitt in die Grenzen: Höhe begrenzt, Breite nach dem Seitenverhältnis, die Mitte bleibt, soweit möglich. */
 export function begrenze(a: Rechteck, g: Grenzen): Rechteck {
   const t = klemme(a.t, g.minT, g.ganz.t), b = (t * g.ganz.b) / g.ganz.t;

@@ -82,7 +82,7 @@
   "haltestelle.ohneName": "(ohne Namen)",
   "haltestelle.osm": "OSM-Knoten {id}",
   "karte.beschriftung": "Karte der Gemeinde",
-  "hilfe.betriebshof": "Betriebshof: Gestrichelte Flächen mit dem €-Symbol sind Standorte für den ersten Betriebshof. Ein Klick darauf (oder die Liste unter \"Betriebshof\") zeigt Preis, verfügbare Fläche und Anbindung. Nach dem Kauf öffnet sich der Editor. In seiner Draufsicht zoomt das Mausrad, die gedrückte rechte oder mittlere Maustaste verschiebt den Ausschnitt, bei \"Auswählen\" auch die linke. Mit der Tastatur: Draufsicht mit Tab ansteuern, dann Pfeiltasten, Plus, Minus und 0 für den ganzen Hof.",
+  "hilfe.betriebshof": "Betriebshof: Gestrichelte Flächen mit dem €-Symbol sind Standorte für den ersten Betriebshof. Ein Klick darauf (oder die Liste unter \"Betriebshof\") zeigt Preis, verfügbare Fläche und Anbindung. Nach dem Kauf öffnet sich der Editor. In seiner Draufsicht zoomt das Mausrad, die gedrückte rechte oder mittlere Maustaste verschiebt den Ausschnitt, bei \"Auswählen\" auch die linke. Mit der Tastatur: Draufsicht mit Tab ansteuern, dann Pfeiltasten, Plus, Minus und 0 für den ganzen Hof. Ein Klick auf eine freie Zelle trägt ihre Lage bei \"Bauen mit Eingabe\" ein und zeigt das gewählte Bauteil dort als Vorschau, Enter baut es. Einen einzelnen Stellplatz setzt der Klick direkt.",
   "hilfe.menue": "Menüleiste am linken Rand: Linien (Linie als Perlenkette anlegen, Richtungen und Kurzläufer, Takt, Fahrplan, Busse zuweisen, Bedarf an Bussen), Fahrzeuge (eigene Busse, Umsetzen, Umlackieren, Verkauf), Fahrzeugmarkt (Neukauf mit Ausstattung und Gebrauchtmarkt), Personal (Stellen ausschreiben, einstellen, kündigen, Lohntabelle) und Betriebshof. Busse brauchen einen freien Stellplatz oder Hallenplatz, auf den sie passen. Der Lohn wird am Monatsende abgebucht.",
 
   "status.katalog": "Fahrzeugkatalog: {modelle} von {zeilen} Zeilen nutzbar, {fehler} Fehler, {hinweise} Hinweise",
@@ -199,7 +199,7 @@
   "editor.tiefe": "Tiefe in m",
   "editor.bauen": "Bauen",
   "editor.erstWerkzeug": "Bitte zuerst ein Bauteil wählen.",
-  "editor.auswahlHilfe": "Mit der Maus ein Rechteck ziehen baut das gewählte Bauteil. Einen einzelnen Stellplatz setzt ein Klick. Ein Klick auf ein Bauteil wählt es aus.",
+  "editor.auswahlHilfe": "Mit der Maus ein Rechteck ziehen baut das gewählte Bauteil. Oder eine freie Zelle anklicken: x und y sind dann eingetragen, Maße tippen, Enter baut. Einen einzelnen Stellplatz setzt ein Klick. Ein Klick auf ein Bauteil wählt es aus.",
   "editor.baukosten": "Baukosten: {kosten}",
   "editor.gebaut": "{name} gebaut für {kosten}.",
   "editor.baufehler.ungueltigeMasse": "Lage und Maße bitte in ganzen Metern, Breite und Tiefe größer als 0.",

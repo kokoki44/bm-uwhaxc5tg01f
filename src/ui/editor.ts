@@ -14,7 +14,7 @@ import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
 import { torAnbindung } from "../world/standorte";
 import type { World } from "../world/world";
-import { begrenze, grenzen, radFaktor, verschiebe, zoome, type Grenzen } from "./ausschnitt";
+import { begrenze, grenzen, radFaktor, verschiebe, zelleAn, zoome, type Grenzen } from "./ausschnitt";
 import { h } from "./dom";
 import { euro, zahl } from "./format";
 
@@ -126,7 +126,7 @@ export function oeffneEditor(k: EditorKontext): void {
   const la = h("label", { for: "e-aufstellung", text: t("editor.flaeche.aufstellung") });
   const flaechenEinstellung = h("div", { class: "zweispaltig", "data-testid": "flaeche-einstellung", hidden: true },
     h("label", { for: "e-platzgroesse", text: t("editor.flaeche.platzgroesse") }), platzWahl, la, aufstellungWahl);
-  for (const x of [platzWahl, aufstellungWahl]) x.addEventListener("change", zeigeBaukosten);
+  for (const x of [platzWahl, aufstellungWahl]) x.addEventListener("change", () => zeigeStelle());
   const bauKnopf = h("button", { type: "submit", class: "primaer", "data-testid": "editor-bauen", text: t("editor.bauen") });
   const bauKosten = h("p", { id: "e-baukosten", class: "hilfe", "data-testid": "editor-baukosten" });
   const eingabe = h("form", { class: "eingabe", "data-testid": "editor-eingabe" }, h("h3", { text: t("editor.eingabe") }), h("div", { class: "zweispaltig" }, lx, ex, ly, ey, lb, eb, lt, et), flaechenEinstellung, bauKosten, bauKnopf);
@@ -136,8 +136,11 @@ export function oeffneEditor(k: EditorKontext): void {
     if (werkzeug === "stellplatz") return versucheBau(platzAusFeldern().platz);
     versucheBau({ x: Number(ex.value), y: Number(ey.value), b: Number(eb.value), t: Number(et.value) });
   });
-  for (const i of [eb, et]) i.addEventListener("input", zeigeBaukosten);
-  for (const i of [ex, ey]) i.addEventListener("input", () => werkzeug === "stellplatz" && zeigePlatzVorschau(platzAusFeldern()));
+  for (const i of [ex, ey, eb, et])
+    i.addEventListener("input", () => {
+      if (werkzeug !== "auswahl") ausFeldern = true;
+      zeigeStelle();
+    });
 
   const seiteWahl = h("select", { id: "e-seite", "data-testid": "zukauf-seite" }, ...(["n", "o", "s", "w"] as Seite[]).map((s) => h("option", { value: s, text: t(`seite.${s}` as TextKey) })));
   const zukaufM = h("input", { id: "e-zukauf", type: "number", min: 1, step: 1, value: cfg.zukaufStandardM, "data-testid": "zukauf-meter" });
@@ -247,7 +250,8 @@ export function oeffneEditor(k: EditorKontext): void {
       if (ex.value === "") ex.value = String(hof.grundstueck.flaeche.x);
       if (ey.value === "") ey.value = String(hof.grundstueck.flaeche.y);
     }
-    zeigeBaukosten();
+    // Eine angeklickte Zelle bleibt beim Wechsel des Werkzeugs die Stelle
+    zeigeStelle();
   }
 
   /** Feste Maße des einzelnen Stellplatzes nach der gewählten Platzgröße. */
@@ -312,6 +316,7 @@ export function oeffneEditor(k: EditorKontext): void {
     const e = baueMitBelegung(hof, k.spiel, werkzeug, r, k.belegung?.() ?? [], k.ctx, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
     if (!e.ok) return melde(baufehlerText(e.fehler, werkzeug));
     ausgewaehlt = e.bauteil.id;
+    ausFeldern = false;
     aenderung(t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), e);
   }
 
@@ -561,6 +566,8 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   let vorschau: SVGElement | null = null;
+  /** Zeigt die Draufsicht die Stelle aus den Eingabefeldern: das gewählte Bauteil als Vorschau, bei "Auswählen" die Zelle (A3d-23)? */
+  let ausFeldern = false;
   /** Sichtbarer Ausschnitt in Hofmetern; null zeigt den ganzen Hof, auch nach einem Zukauf. */
   let ausschnitt: Rechteck | null = null;
   function hofGrenzen(): Grenzen {
@@ -601,8 +608,10 @@ export function oeffneEditor(k: EditorKontext): void {
     // bei sehr vielen Linien nur jede fünfte zeichnen, damit die Ansicht lesbar und schnell bleibt
     const viele = cfg.zeichnung.maxRasterLinien;
     const schritt = f.b / raster > viele || f.t / raster > viele ? raster * 5 : raster;
-    for (let x = f.x + schritt; x < f.x + f.b; x += schritt) linien.append(NS("line", { x1: x, y1: f.y, x2: x, y2: f.y + f.t, "vector-effect": "non-scaling-stroke" }));
-    for (let y = f.y + schritt; y < f.y + f.t; y += schritt) linien.append(NS("line", { x1: f.x, y1: y, x2: f.x + f.b, y2: y, "vector-effect": "non-scaling-stroke" }));
+    // Vielfache des Rasters wie beim Ziehen und bei der Zelle, auch wenn das Grundstück nach einem Zukauf nicht dort beginnt
+    const erste = (v: number) => (Math.floor(v / schritt) + 1) * schritt;
+    for (let x = erste(f.x); x < f.x + f.b; x += schritt) linien.append(NS("line", { x1: x, y1: f.y, x2: x, y2: f.y + f.t, "vector-effect": "non-scaling-stroke" }));
+    for (let y = erste(f.y); y < f.y + f.t; y += schritt) linien.append(NS("line", { x1: f.x, y1: y, x2: f.x + f.b, y2: y, "vector-effect": "non-scaling-stroke" }));
     svg.append(linien);
     for (const b of hof.bauteile) {
       const g = NS("g", { "data-bauteil": b.id, "data-typ": b.typ });
@@ -666,6 +675,7 @@ export function oeffneEditor(k: EditorKontext): void {
       svg.append(NS("circle", { cx: sx, cy: sy, r: 0.6, fill: Z.weg }));
     }
     vorschau = null;
+    if (ausFeldern) zeigeStelle();
     zeichneInfo();
   }
 
@@ -679,10 +689,15 @@ export function oeffneEditor(k: EditorKontext): void {
   let zeiger: Zeigerort | null = null;
   let start: [number, number] | null = null;
   let startRoh: [number, number] | null = null;
+  /** Beginn des Drucks auf dem Bildschirm, und ob der Zeiger sich seitdem weiter bewegt hat, als ein Klick erlaubt. */
+  let startZeiger: Zeigerort | null = null;
+  let gezogen = false;
   /** Eingabefelder vor dem Ziehen und das zuletzt gezeigte Rechteck einer Stellplatzfläche. */
   let felderVorher: string[] = [];
   let gezeigt = "";
   const setzeFelder = (werte: readonly (string | number)[]) => [ex, ey, eb, et].forEach((i, n) => (i.value = String(werte[n])));
+  /** Dezente Markierung der angeklickten Zelle bei "Auswählen". */
+  let marke: SVGElement | null = null;
   const vorschauMuster = NS("g", { "data-testid": "vorschau-muster", "pointer-events": "none" });
 
   function zeichneVorschau(typ: BauteilTyp, r: Rechteck): SVGElement {
@@ -700,6 +715,8 @@ export function oeffneEditor(k: EditorKontext): void {
     vorschau = null;
     vorschauMuster.replaceChildren();
     vorschauMuster.remove();
+    marke?.remove();
+    marke = null;
     gezeigt = "";
   }
   /** Warum sich das Rechteck hier nicht bauen lässt (ohne belegte Plätze); der Rahmen wird dann rot und schraffiert. */
@@ -724,7 +741,36 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   /**
-   * Vorschau einer Stellplatzfläche beim Ziehen: Plätze, Gassen, Zahl und Kosten, oder der Grund, warum sie hier nicht
+   * Zeigt die Stelle aus den Eingabefeldern (A3d-23): das gewählte Bauteil mit seinen Maßen, genau so, wie Enter es
+   * bauen würde, bei "Auswählen" nur die Zelle. Ohne angeklickte Zelle oder Eingabe stehen da nur die Baukosten.
+   */
+  function zeigeStelle() {
+    if (!ausFeldern) return zeigeBaukosten();
+    if (werkzeug === "stellplatz") {
+      gezeigt = "";
+      return zeigePlatzVorschau(platzAusFeldern());
+    }
+    const r = { x: Number(ex.value), y: Number(ey.value), b: Number(eb.value), t: Number(et.value) };
+    if (werkzeug === "auswahl" || !(r.b > 0 && r.t > 0)) {
+      entferneVorschau();
+      if (werkzeug === "auswahl") markiereZelle(r.x, r.y);
+      return zeigeBaukosten();
+    }
+    const rahmen = zeichneVorschau(werkzeug, r);
+    gezeigt = "";
+    if (werkzeug === "stellflaeche") return zeigeFlaechenVorschau(rahmen, r);
+    const grund = pruefeVorschau(rahmen, werkzeug, r);
+    bauKosten.textContent = kostenText(werkzeug, r) + (grund ? " " + t("zeichen.warnung", { text: baufehlerText(grund, werkzeug) }) : "");
+  }
+  function markiereZelle(x: number, y: number) {
+    const f = hof.grundstueck.flaeche, b = Math.min(raster, f.x + f.b - x), t = Math.min(raster, f.y + f.t - y);
+    if (!(b > 0 && t > 0)) return;
+    marke = NS("rect", { x, y, width: b, height: t, fill: Z.auswahl, "fill-opacity": 0.2, stroke: Z.auswahl, "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", "pointer-events": "none", "data-testid": "zelle" });
+    svg.append(marke);
+  }
+
+  /**
+   * Vorschau einer Stellplatzfläche beim Ziehen und aus den Feldern: Plätze, Gassen, Zahl und Kosten, oder der Grund, warum sie hier nicht
    * gebaut werden kann. Gerechnet wird nur bei einem neuen Rechteck auf dem Raster und ohne Analyse des Hofs; Anschluss,
    * Verschmelzen und belegte Plätze prüft erst der Bau (A3d-20).
    */
@@ -732,7 +778,6 @@ export function oeffneEditor(k: EditorKontext): void {
     const schluessel = [r.x, r.y, r.b, r.t].join();
     if (schluessel === gezeigt) return;
     gezeigt = schluessel;
-    setzeFelder([r.x, r.y, r.b, r.t]);
     const grund = pruefeVorschau(rahmen, "stellflaeche", r);
     vorschauMuster.replaceChildren();
     if (grund) {
@@ -759,9 +804,19 @@ export function oeffneEditor(k: EditorKontext): void {
     if (nurSchieben) return svg.setPointerCapture(e.pointerId);
     startRoh = hofPunkt(e);
     start = [amRaster(startRoh[0]), amRaster(startRoh[1])];
+    startZeiger = { clientX: e.clientX, clientY: e.clientY };
+    gezogen = false;
     svg.setPointerCapture(e.pointerId);
     felderVorher = [ex, ey, eb, et].map((i) => i.value);
   });
+  /** Ab der Toleranz ist es Ziehen und kein Klick mehr; eine Vorschau aus den Feldern weicht dann der des Rechtecks. */
+  const pruefeZiehen = (e: Zeigerort) => {
+    if (!start || !startZeiger || gezogen || werkzeug === "auswahl" || werkzeug === "stellplatz") return;
+    if (Math.hypot(e.clientX - startZeiger.clientX, e.clientY - startZeiger.clientY) <= cfg.zeichnung.zoom.klickToleranzPx) return;
+    gezogen = true;
+    ausFeldern = false;
+    entferneVorschau();
+  };
   const rechteckAus = (p: [number, number]) => {
     const q = [amRaster(p[0]), amRaster(p[1])];
     return { x: Math.min(start![0], q[0]), y: Math.min(start![1], q[1]), b: Math.abs(q[0] - start![0]), t: Math.abs(q[1] - start![1]) };
@@ -769,7 +824,10 @@ export function oeffneEditor(k: EditorKontext): void {
   const bauteilAn = ([x, y]: [number, number]) => hof.bauteile.find((b) => x >= b.x && x <= b.x + b.b && y >= b.y && y <= b.y + b.t);
   svg.addEventListener("pointermove", (e) => {
     zeiger = { clientX: e.clientX, clientY: e.clientY };
-    if (!zieht) return zeigerBewegt(zeiger);
+    if (!zieht) {
+      pruefeZiehen(zeiger);
+      return zeigerBewegt(zeiger);
+    }
     const dx = e.clientX - zieht.von.clientX, dy = e.clientY - zieht.von.clientY;
     if (!zieht.bewegt && Math.hypot(dx, dy) <= cfg.zeichnung.zoom.klickToleranzPx) return;
     zieht.bewegt = true;
@@ -782,12 +840,15 @@ export function oeffneEditor(k: EditorKontext): void {
     if (werkzeug === "stellplatz") {
       // Der Platz folgt dem Zeiger ohne gedrückte Taste; über einem Bauteil wählt der Klick aus, dort gibt es keine Vorschau
       const p = hofPunkt(e);
+      ausFeldern = false;
       return bauteilAn(p) ? zeigeBaukosten() : zeigePlatzVorschau(platzUmPunkt(hof, p, einzelMass(), raster, k.ctx));
     }
-    if (!start || werkzeug === "auswahl") return;
+    if (!start || !gezogen || werkzeug === "auswahl") return;
     const r = rechteckAus(hofPunkt(e));
     const rahmen = zeichneVorschau(werkzeug, r);
-    if (werkzeug === "stellflaeche") zeigeFlaechenVorschau(rahmen, r);
+    if (werkzeug !== "stellflaeche") return;
+    setzeFelder([r.x, r.y, r.b, r.t]);
+    zeigeFlaechenVorschau(rahmen, r);
   }
   svg.addEventListener("pointerleave", () => {
     zeiger = null;
@@ -796,6 +857,7 @@ export function oeffneEditor(k: EditorKontext): void {
   svg.addEventListener("pointercancel", () => {
     beendeZiehen();
     start = startRoh = null;
+    ausFeldern = false;
     entferneVorschau();
   });
   // Die mittlere Taste startet sonst das automatische Scrollen, die rechte öffnet das Menü des Browsers
@@ -837,6 +899,7 @@ export function oeffneEditor(k: EditorKontext): void {
     const verschoben = zieht?.bewegt ?? false;
     beendeZiehen();
     if (verschoben) start = startRoh = null;
+    pruefeZiehen(e);
     if (!start || !startRoh) return;
     const p = hofPunkt(e);
     const r = rechteckAus(p);
@@ -850,13 +913,21 @@ export function oeffneEditor(k: EditorKontext): void {
       zeigeBaukosten();
       return versucheBau(platz);
     }
-    const baut = werkzeug !== "auswahl" && !einzeln && r.b > 0 && r.t > 0;
-    // Ohne Rechteck war es ein Klick: Die Felder bekommen ihre Werte von vor dem Ziehen zurück
+    const baut = gezogen && r.b > 0 && r.t > 0;
+    // Gezogen, aber ohne Rechteck: Die Felder bekommen ihre Werte von vor dem Ziehen zurück
     if (baut) setzeFelder([r.x, r.y, r.b, r.t]);
-    else if (werkzeug === "stellflaeche") setzeFelder(felderVorher);
-    if (werkzeug === "stellflaeche") zeigeBaukosten();
-    if (baut) return versucheBau(r);
-    ausgewaehlt = bauteilAn(roh)?.id ?? null;
+    else if (gezogen && werkzeug === "stellflaeche") setzeFelder(felderVorher);
+    if (baut) {
+      zeigeBaukosten();
+      return versucheBau(r);
+    }
+    const bauteil = bauteilAn(roh);
+    // Klick auf eine freie Zelle: Sie wird die Stelle für "Bauen mit Eingabe" (A3d-23). Außerhalb des Grundstücks bleibt alles, wie es ist
+    const zelle = gezogen || einzeln || bauteil ? null : zelleAn(roh, raster, hof.grundstueck.flaeche);
+    if (zelle) [ex.value, ey.value] = zelle.map(String);
+    if (zelle || bauteil) ausFeldern = !!zelle;
+    if (!ausFeldern) zeigeBaukosten();
+    ausgewaehlt = bauteil?.id ?? null;
     // Klick auf einen Platz einer Stellplatzfläche zeigt Weg und Zeit (Konzept)
     ausgewaehlterPlatz = null;
     for (const fl of analyse.flaechen.values()) {
@@ -864,6 +935,11 @@ export function oeffneEditor(k: EditorKontext): void {
       if (pl && fl.angeschlossen[pl.gasse]) ausgewaehlterPlatz = `${fl.id}:${pl.nr}`;
     }
     zeichne();
+    // Gleich die Maße tippen; Enter baut
+    if (zelle && werkzeug !== "auswahl") {
+      eb.focus();
+      eb.select();
+    }
   });
 
   const texte = geloestTexte(beimOeffnen);

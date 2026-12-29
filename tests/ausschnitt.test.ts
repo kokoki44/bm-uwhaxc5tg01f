@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
-import { begrenze, grenzen, radFaktor, verschiebe, zoome, type Grenzen } from "../src/ui/ausschnitt";
+import { begrenze, grenzen, radFaktor, verschiebe, zelleAn, zoome, type Grenzen } from "../src/ui/ausschnitt";
 import type { Rechteck } from "../src/depot/rechteck";
 
 // Nachbesserung des Editors, Schritt 2: Ausschnitt der Draufsicht (Zoom, Verschieben, Grenzen; A3d-22).
@@ -19,6 +19,27 @@ function gueltig(a: Rechteck, gr: Grenzen, hof: Rechteck) {
   const [mx, my] = mitte(a);
   expect(mx >= hof.x - 1e-9 && mx <= hof.x + hof.b + 1e-9 && my >= hof.y - 1e-9 && my <= hof.y + hof.t + 1e-9).toBe(true);
 }
+
+describe("Zelle unter dem Zeiger (A3d-23)", () => {
+  it("nennt die Nordwestecke des Rasterfelds, abgerundet und nicht zur nächsten Linie gerundet", () => {
+    expect(zelleAn([20.9, 60.9], 1, HOF)).toEqual([20, 60]);
+    expect(zelleAn([34.9, 64.9], 5, HOF)).toEqual([30, 60]);
+    expect(zelleAn([9.99, 19.99], 10, HOF)).toEqual([0, 10]);
+    // Genau auf der Linie beginnt die nächste Zelle
+    expect(zelleAn([30, 60], 5, HOF)).toEqual([30, 60]);
+  });
+  it("außerhalb des Grundstücks gibt es keine Zelle, der Rand rechts und unten gehört nicht mehr dazu", () => {
+    for (const p of [[-0.1, 5], [5, -0.1], [50, 5], [5, 100], [50.1, 100.1]] as const) expect(zelleAn(p, 5, HOF)).toBeNull();
+    expect(zelleAn([0, 0], 5, HOF)).toEqual([0, 0]);
+    expect(zelleAn([49.99, 99.99], 5, HOF)).toEqual([45, 95]);
+  });
+  it("nach einem Zukauf im Westen und Norden: Vielfache des Rasters wie beim Ziehen, am Rand beginnt die Zelle am Grundstück", () => {
+    const f = { x: -7, y: -3, b: 57, t: 103 };
+    expect(zelleAn([-0.5, -0.5], 5, f)).toEqual([-5, -3]);
+    expect(zelleAn([-6.5, 12], 5, f)).toEqual([-7, 10]);
+    expect(zelleAn([-6.5, -2.5], 1, f)).toEqual([-7, -3]);
+  });
+});
 
 describe("Ausschnitt der Draufsicht (A3d-22)", () => {
   it("ganzer Hof: mittig, mit Rand, im Seitenverhältnis der Zeichenfläche", () => {

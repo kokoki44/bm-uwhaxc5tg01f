@@ -263,6 +263,7 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Tests:
 
 1. Einzelner Stellplatz in fester Größe (A3d-21): Platzgröße wählen, jeder Klick setzt einen Platz, die Ausrichtung ergibt sich aus dem Fahrweg. Die Vorschau folgt dem Zeiger und warnt schon vor dem Klick, wenn dort kein Bus hinkommt. In der Nähe eines Fahrwegs oder Tors (bis 5 m Lücke) legt sich der Platz bündig an, entlang des Fahrwegs bleibt er auf dem Raster. Vorher wurde der ganze gezogene Bereich ein einziger Platz. "P: Stellplatzfläche" steht in der Liste jetzt direkt unter "P: Stellplatz".
 2. Zoom und Verschieben in der Draufsicht (A3d-22): Mausrad, Knöpfe und Tasten zoomen, rechte oder mittlere Maustaste und Pfeiltasten verschieben. Bauen und Auswählen treffen auch vergrößert genau, der Ausschnitt bleibt dabei stehen.
+3. Klick auf eine Zelle (A3d-23): Ein Klick auf eine freie Zelle trägt x und y bei "Bauen mit Eingabe" ein und zeigt das gewählte Bauteil dort als Vorschau, die beim Tippen mitläuft. Enter baut. Ein leicht verwackelter Klick baut kein winziges Rechteck mehr. Die Rasterlinien passen jetzt auch nach einem Zukauf im Westen oder Norden zu den Stellen, an denen gebaut wird.
 
 ## Merkposten für spätere Etappen
 
