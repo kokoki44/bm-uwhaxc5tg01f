@@ -57,9 +57,9 @@ test("Betriebshof: Katalogfehler, Standort wählen, Grundstück kaufen, Layout b
   await expect(gs).toBeVisible();
   await expect(gs.getByTestId("grundstueck-preis")).toHaveText(/\d+ €\/m²/);
   await expect(gs.getByTestId("grundstueck-kosten")).toContainText("2.000 m²");
-  // Vorschau des Grundstücks auf der Karte
+  // Vorschau des Grundstücks auf der Karte; laufen viele Tests gleichzeitig, zeichnet die Karte sie erst nach bis zu 7 s
   await expect
-    .poll(() => page.evaluate(() => (document.getElementById("map") as unknown as { __karte: { querySourceFeatures(s: string): unknown[] } }).__karte.querySourceFeatures("grundstueck").length))
+    .poll(() => page.evaluate(() => (document.getElementById("map") as unknown as { __karte: { querySourceFeatures(s: string): unknown[] } }).__karte.querySourceFeatures("grundstueck").length), { timeout: 30000 })
     .toBeGreaterThan(0);
   // zu klein wird abgelehnt
   await gs.getByTestId("grundstueck-breite").fill("30");
