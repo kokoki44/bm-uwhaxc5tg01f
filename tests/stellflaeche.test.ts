@@ -48,6 +48,37 @@ describe("Muster der Stellplatzfläche (A3d-9)", () => {
     expect(m.plaetze.map((p) => p.nr)).toEqual(Array.from({ length: 33 }, (_, i) => i + 1));
   });
 
+  describe("Nummern laufen Reihe für Reihe ab Nordwest (A3d-11)", () => {
+    const muster = (b: number, t: number, a: "senkrecht" | "laengs") => {
+      const m = stellflaechenMuster({ x: 0, y: 0, b, t }, 3.45, 13.5, a, G);
+      // lückenlos ab 1, in der Reihenfolge der Liste
+      expect(m.plaetze.map((p) => p.nr)).toEqual(m.plaetze.map((_, i) => i + 1));
+      return (nr: number) => {
+        const p = m.plaetze.find((x) => x.nr === nr)!;
+        return [p.x, Math.round(p.y * 100) / 100];
+      };
+    };
+
+    it("60 × 40 längs: Reihen von Nord nach Süd, die Nummern springen nicht über die Gasse", () => {
+      const platz = muster(60, 40, "laengs");
+      expect([platz(1), platz(2), platz(11)]).toEqual([[0, 0], [0, 3.45], [0, 34.5]]);
+      // zweite Reihe hinter der Gasse (13,5 + 3,5), dritte Reihe nach dem Modul (30,5)
+      expect([platz(12), platz(22), platz(23), platz(33)]).toEqual([[17, 0], [17, 34.5], [30.5, 0], [30.5, 34.5]]);
+    });
+
+    it("40 × 60 senkrecht: dieselbe Regel, zwei Reihen zu 17 von Nord nach Süd; 30 × 40 senkrecht: eine Reihe zu 11", () => {
+      const platz = muster(40, 60, "senkrecht");
+      expect([platz(2), platz(17), platz(18), platz(34)]).toEqual([[0, 3.45], [0, 55.2], [17, 0], [17, 55.2]]);
+      const klein = muster(30, 40, "senkrecht");
+      expect([klein(2), klein(11)]).toEqual([[0, 3.45], [0, 34.5]]);
+    });
+
+    it("60 × 40 senkrecht: Reihen von West nach Ost, die Nummern bleiben wie bisher", () => {
+      const platz = muster(60, 40, "senkrecht");
+      expect([platz(1), platz(2), platz(17), platz(18), platz(34)]).toEqual([[0, 0], [3.45, 0], [16 * 3.45, 0], [0, 17], [16 * 3.45, 17]]);
+    });
+  });
+
   it("zu flache Fläche hat keinen Platz; das Muster ist deterministisch", () => {
     expect(stellflaechenMuster({ x: 0, y: 0, b: 60, t: 16 }, 3.45, 13.5, "senkrecht", G).plaetze).toEqual([]);
     const a = stellflaechenMuster({ x: 5, y: 7, b: 61, t: 44 }, 3.45, 13.5, "senkrecht", G);

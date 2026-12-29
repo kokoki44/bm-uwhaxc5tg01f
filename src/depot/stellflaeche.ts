@@ -4,7 +4,7 @@ import type { Rechteck, Seite } from "./rechteck";
 export type Aufstellung = "senkrecht" | "laengs";
 
 export interface FlaechenPlatz extends Rechteck {
-  /** Anzeige: zeilenweise ab Nordwest, ab 1 (A3d-11). */
+  /** Anzeige: Reihe für Reihe ab Nordwest, ab 1 (A3d-11). */
   nr: number;
   /** Gasse, an der die Stirnseite des Platzes liegt (Index in `gassen`), und die Seite des Platzes zur Gasse. */
   gasse: number;
@@ -62,7 +62,7 @@ export function stellflaechenMuster(r: Rechteck, platzKurzM: number, platzLangM:
     if (V - n * K > EPS) ungenutzt.push(rechteck(b.u, L, n * K, V - n * K));
   }
   if (D - u > EPS) ungenutzt.push(rechteck(u, D - u, 0, V));
-  plaetze.sort((p, q) => p.y - q.y || p.x - q.x);
+  // Die Plätze entstehen Reihe für Reihe ab Nordwest, in dieser Folge werden sie nummeriert (A3d-11)
   return { plaetze: plaetze.map((p, i) => ({ ...p, nr: i + 1 })), gassen: gassenR, ungenutzt };
 }
 
