@@ -98,14 +98,14 @@ describe("Stellplatzfläche als Bauteil (A3d-7, A3d-14, A3d-15)", () => {
     expect(abreissen(h, k, f.id, cfg)).toBe(144000);
   });
 
-  it("Standard bei leerem Fuhrpark: 12.000 × 2.550 mm, also Platz 3,45 × 13,5 m (A3d-7)", () => {
+  it("Standard bei leerem Fuhrpark: 13.500 × 2.550 mm, also Platz 3,45 × 15,0 m (A3d-7)", () => {
     const s = standardFlaeche(cfg);
     expect(s.aufstellung).toBe("senkrecht");
     expect(s.platzKurzM).toBeCloseTo(3.45, 9);
-    expect(s.platzLangM).toBeCloseTo(13.5, 9);
+    expect(s.platzLangM).toBeCloseTo(15, 9);
     const h = hof(), k = kasse();
     const f = baue(h, k, "stellflaeche", { x: 20, y: 20, b: 60, t: 40 });
-    expect(f.platzLangM).toBeCloseTo(13.5, 9);
+    expect(f.platzLangM).toBeCloseTo(15, 9);
   });
 
   it("Verbund (A3d-9a): zwei Flächen 30 × 40 nebeneinander mit gleichen Einstellungen werden 60 × 40 mit 34 Plätzen (einzeln 11 + 11)", () => {

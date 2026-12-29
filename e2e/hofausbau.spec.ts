@@ -88,6 +88,71 @@ test("Platzgröße ändern: Warnung vor weniger Plätzen, Sperre bei 0, Standard
   expect(fehler).toEqual([]);
 });
 
+test("Alte Fläche mit Plätzen für 12-m-Busse: \"Bisherige Größe\" ist vorausgewählt und bleibt, bis eine andere gewählt wird", async ({ page }) => {
+  test.setTimeout(240000);
+  const fehler: string[] = [];
+  page.on("pageerror", (e) => fehler.push(String(e)));
+  await spielMitHofUndBus(page, "Bisherige Größe Test");
+  await page.getByTestId("menu-betriebshof").click();
+  await page.getByTestId("zukauf-seite").selectOption("s");
+  await page.getByTestId("zukauf-meter").fill("60");
+  await page.getByTestId("zukauf-kaufen").click();
+  await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 100");
+  await baue(page, "fahrweg", { x: 46, y: 23, b: 4, t: 77 });
+  await baue(page, "stellflaeche", { x: 6, y: 40, b: 40, t: 31 });
+  // Spielstand wie vor der Korrektur: Platz 3,45 × 13,5 m. Im Einrichtungsdialog läuft kein Spiel, das speichern könnte
+  await page.evaluate(() => (window as unknown as { __spieltest: { speichern(): Promise<boolean> } }).__spieltest.speichern());
+  await page.reload();
+  await expect(page.getByTestId("setup-stand")).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open("busmanager", 1);
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const tx = req.result.transaction("spielstaende", "readwrite");
+          const s = tx.objectStore("spielstaende");
+          const g = s.get("autosave");
+          g.onsuccess = () => {
+            const rec = g.result;
+            const hof = JSON.parse(rec.payload.betriebshof);
+            Object.assign(hof.bauteile.find((b: { typ: string }) => b.typ === "stellflaeche"), { platzKurzM: 3.45, platzLangM: 13.5 });
+            rec.payload.betriebshof = JSON.stringify(hof);
+            s.put(rec, "autosave");
+          };
+          tx.onabort = () => reject(tx.error);
+          tx.oncomplete = () => resolve();
+        };
+      }),
+  );
+  await page.reload();
+  await page.getByTestId("setup-weiter").click();
+  await expect(page.locator("#kopfleiste")).toBeVisible({ timeout: 30000 });
+  await page.getByTestId("fenster-katalog").getByTestId("fenster-schliessen").click();
+  await page.getByTestId("menu-betriebshof").click();
+  await page.getByTestId("editor-liste").locator("button", { hasText: "Stellplatzfläche" }).click();
+
+  // Tiefe 31 m: Doppelreihe mit 13,5 m langen Plätzen (30,5 m), mit 15,0 m nur eine Reihe
+  const groesse = page.getByTestId("auswahl-flaeche-groesse"), aendern = page.getByTestId("auswahl-flaeche-aendern");
+  const bisher = groesse.locator("option", { hasText: "Bisherige Größe" });
+  await expect(groesse.locator("option:checked")).toHaveText("Bisherige Größe (12 × 2,6 m)");
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("22 von 22 Plätzen erreichbar.");
+  // Ohne neue Größe bleibt alles, wie es ist
+  await aendern.click();
+  await expect(page.getByTestId("editor-meldung")).toContainText("geändert.");
+  await expect(groesse.locator("option:checked")).toHaveText("Bisherige Größe (12 × 2,6 m)");
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("22 von 22 Plätzen erreichbar.");
+  // Wechsel auf "Standard": Warnung, danach gibt es den Eintrag nicht mehr
+  await groesse.selectOption("standard");
+  await aendern.click();
+  await expect(page.getByTestId("editor-meldung")).toContainText("Plätze: 22, danach 11.");
+  await page.getByTestId("auswahl-flaeche-aendern-ja").click();
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("11 von 11 Plätzen erreichbar.");
+  await expect(groesse.locator("option:checked")).toHaveText("Standard (13,5 × 2,6 m)");
+  await expect(bisher).toHaveCount(0);
+  expect(fehler).toEqual([]);
+});
+
 test("Hofausbau: Stellplatzfläche, Weg zu einem Platz, Verbund, nicht verschmolzen, Umsetzen, Teilabriss", async ({ page }, info) => {
   test.setTimeout(240000);
   const fehler: string[] = [];

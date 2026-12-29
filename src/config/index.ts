@@ -300,7 +300,7 @@ export interface BetriebshofConfig {
   verbundKontaktMinM: number;
   /** Typen, die zu einem Verbund verschmelzen (A3d-2). Stellplatz, Ladeplatz, Tor und Fahrweg verschmelzen nie. */
   verbundTypen: string[];
-  /** Stellplatzfläche: Breite der Fahrgassen (A3d-8) und Bus für die Platzgröße bei leerem Fuhrpark (A3d-7). */
+  /** Stellplatzfläche: Breite der Fahrgassen (A3d-8) und Bus für die Platzgröße "Standard", Vorgabe bei leerem Fuhrpark: 13,5 m, Höchstlänge zweiachsiger Kraftomnibusse (A3d-7). */
   stellflaeche: { gassenbreiteM: number; standardBus: { laengeM: number; breiteM: number } };
   /** Kleinste Seite einer Fahrfläche, auf der ein Bus vorwärts wenden kann (Wendemöglichkeit). */
   wendeflaecheMinM: number;

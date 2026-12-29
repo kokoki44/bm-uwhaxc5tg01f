@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
 import { analysiereHof, teilabrissLaesstMindestmass } from "../src/depot/analyse";
-import { abreissen, bauen, ladeHof, laengsterBus, neuerHof, serialisiereHof, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
+import { abreissen, bauen, busMasseAusKatalog, groessterJeBauart, ladeHof, laengsterBus, neuerHof, passtBus, platzbedarf, serialisiereHof, standardFlaeche, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
 import type { Rechteck } from "../src/depot/rechteck";
 import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
@@ -505,6 +505,37 @@ describe("Fehler 3: Platzgröße oder Aufstellung ändern, Plätze vorher und na
   it("andere Bauteile haben keine Platzgröße", () => {
     const { h } = mit([]);
     expect(planeFlaechenAenderung(h, h.bauteile[0].id, GROSS, ctx)).toBeNull();
+  });
+});
+
+describe("Standardplatz für Solobusse bis 13,5 m (A3d-7)", () => {
+  const platz = (w: Pick<FlaechenWahl, "platzKurzM" | "platzLangM">) => ({ b: w.platzKurzM, t: w.platzLangM });
+  const solo = (laengeM: number): BusMass => ({ laengeM, breiteM: 2.55, bauart: "Solo" });
+
+  it("ein Bus mit 13,5 m passt auf den Standardplatz, einer mit 14,435 m nicht", () => {
+    expect(passtBus(solo(13.5), platz(standardFlaeche(cfg)), cfg)).toBe(true);
+    expect(passtBus(solo(14.435), platz(standardFlaeche(cfg)), cfg)).toBe(false);
+  });
+
+  it("Fläche ohne Angabe einer Platzgröße: 40 × 19 ergibt 11 Plätze, 40 × 18 keinen, 40 × 34 ergibt 22", () => {
+    // Platz 3,45 × 15,0 m: eine Reihe mit Gasse braucht 18,5 m, eine Doppelreihe 33,5 m Tiefe; ⌊40 / 3,45⌋ = 11 je Reihe
+    const plaetze = (t: number) => {
+      const h = hof();
+      const f = baue(h, kasse(), "stellflaeche", { x: 20, y: 20, b: 40, t });
+      expect(f.aufstellung).toBe("senkrecht");
+      return analysiereHof(h, ctx).flaechen.get(f.id)!.muster.plaetze.length;
+    };
+    expect([19, 18, 34].map(plaetze)).toEqual([11, 0, 22]);
+  });
+
+  it("Katalog: 92 von 106 Solobussen passen, die 14 übrigen sind länger als 14 m und passen auf \"Größter Bus Solo\"", async () => {
+    const alle = busMasseAusKatalog([...(await katalogModelle()).values()]);
+    const solobusse = alle.filter((m) => m.bauart === "Solo");
+    const passtNicht = solobusse.filter((m) => !passtBus(m, platz(standardFlaeche(cfg)), cfg));
+    expect([solobusse.length, solobusse.length - passtNicht.length, passtNicht.length]).toEqual([106, 92, 14]);
+    expect(passtNicht.every((m) => m.laengeM > 14)).toBe(true);
+    const g = platzbedarf(groessterJeBauart(alle).Solo, cfg);
+    expect(solobusse.every((m) => passtBus(m, { b: g.kurz, t: g.lang }, cfg))).toBe(true);
   });
 });
 

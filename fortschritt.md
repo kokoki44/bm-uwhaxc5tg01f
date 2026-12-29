@@ -245,6 +245,7 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Regressionstest:
 4. Platznummern laufen Reihe für Reihe (A3d-11, V1). Vorher sprangen sie über die Gasse, wenn die Reihen von Nord nach Süd laufen. In alten Spielständen bleibt jeder Bus stehen, nur die angezeigte Nummer kann sich ändern.
 5. Fehler 2: Beim Teilabriss einer Stellplatzfläche rücken Busse, die ganz auf dem Rest stehen, auf den nächsten freien Platz, mit Meldung (A3d-13). Vorher war der Abriss meist gesperrt, weil das Muster auf dem Rest neu beginnt.
 6. Fehler 3: Eine Änderung von Platzgröße oder Aufstellung auf 0 Plätze ist gesperrt, bei weniger Plätzen warnt der Editor und ändert erst nach Bestätigung (A3d-13). "Standard" ist immer wählbar, und die aktuelle Größe ist vorausgewählt (A3d-7), sodass sie beim Ändern der Aufstellung gleich bleibt.
+7. Standardplatz für 13,5 m lange Busse statt 12 m, also Platz 3,45 × 15,0 m (A3d-7, § 32 Abs. 3 StVZO). 92 von 106 Solomodellen passen darauf, vorher 24. Bestehende Flächen behalten ihre Platzgröße, der Editor zeigt sie als "Bisherige Größe", wenn sie keinem Eintrag entspricht. Der Test für den Standardplatz in `tests/stellflaeche.test.ts` erwartet mit Kokos Freigabe den neuen Wert.
 
 ## Merkposten für spätere Etappen
 
