@@ -150,6 +150,24 @@ test("Einzelner Stellplatz: feste Größe wählen, per Klick setzen, Ausrichtung
 
   // Feste Größe: Auswahl statt Breite und Tiefe, die Aufstellung gibt es nur bei der Fläche
   const groesse = page.getByTestId("flaeche-platzgroesse"), kosten = page.getByTestId("editor-baukosten"), vorschau = page.getByTestId("vorschau");
+  // Platzgröße und Aufstellung sieht nur, wer sie braucht (Regression: das Feld stand beim Öffnen leer da)
+  const aufstellung = page.getByTestId("flaeche-aufstellung"), eintraege = groesse.locator("option");
+  const ohneAuswahl = async (fall: string) => {
+    for (const x of [groesse, aufstellung, page.getByText("Platzgröße", { exact: true })]) await expect(x, fall).toBeHidden();
+  };
+  await ohneAuswahl("nach dem Öffnen");
+  for (const w of ["tor", "fahrweg", "lager", "auswahl"]) {
+    await page.getByTestId("werkzeug-stellplatz").check();
+    await expect(groesse).toBeVisible();
+    await expect(aufstellung).toBeHidden();
+    expect(await eintraege.count()).toBeGreaterThan(2);
+    await page.getByTestId("werkzeug-stellflaeche").check();
+    await expect(groesse).toBeVisible();
+    await expect(aufstellung).toBeVisible();
+    expect(await eintraege.count()).toBeGreaterThan(2);
+    await page.getByTestId(`werkzeug-${w}`).check();
+    await ohneAuswahl(w);
+  }
   await page.getByTestId("werkzeug-stellflaeche").check();
   await expect(page.getByTestId("flaeche-aufstellung")).toBeVisible();
   await expect(page.getByTestId("e-b")).toBeVisible();
