@@ -167,6 +167,22 @@ const schritte: { name: string; seit: string; run?: (c: Ctx) => Promise<void> | 
     },
   },
   {
+    name: "Stellplatzfläche ohne Weg (kaufen, danach Fahrweg an der Stirnseite, Plätze zählen, speichern)",
+    seit: "3d",
+    run: (c) => {
+      // An einer Kopie, damit Kontostand und Hof der folgenden Schritte gleich bleiben
+      const hof = structuredClone(c.spiel!.betriebshof!), kasse = { kontostandEur: 1e7 }, ctx = c.k!.hof;
+      const vorher = analysiereHof(hof, ctx).summe.flaechenplaetze;
+      expect(zukaufen(hof, kasse, "s", 40, config.grundstueck).ok).toBe(true);
+      const e = bauen(hof, kasse, "stellflaeche", { x: 31, y: 46, b: 15, t: 40 }, ctx, { platzKurzM: 3.45, platzLangM: 15, aufstellung: "senkrecht", ohneWeg: "y" });
+      expect(e.ok).toBe(true);
+      expect(analysiereHof(hof, ctx)).toMatchObject({ gueltig: true, summe: { flaechenplaetze: vorher } });
+      expect(bauen(hof, kasse, "fahrweg", { x: 46, y: 46, b: 4, t: 40 }, ctx).ok).toBe(true);
+      expect(analysiereHof(hof, ctx).summe.flaechenplaetze).toBe(vorher + 11);
+      expect(ladeHof(serialisiereHof(hof))).toEqual(hof);
+    },
+  },
+  {
     name: "Fahrer einstellen (Ausschreibung, Bewerber nach einigen Tagen, Lohn am Monatsende)",
     seit: "3a",
     run: (c) => {

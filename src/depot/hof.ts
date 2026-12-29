@@ -235,6 +235,13 @@ export function pruefeLage(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: 
   return null;
 }
 
+/** Wie `pruefeLage`, dazu die Regeln einer Fläche ohne Weg (A3d-28): Sie verschmilzt nie und braucht eine passende Tiefe. */
+export function pruefeBau(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, flaeche?: FlaechenWahl): BauFehler | null {
+  const f = pruefeLage(hof, typ, r, ctx), ohneWeg = typ === "stellflaeche" ? flaeche?.ohneWeg : undefined;
+  if (f || !ohneWeg) return f;
+  return unterMindestmass(typ, r, ctx) ? "zuKlein" : tiefePasst({ ...r, platzLangM: flaeche!.platzLangM, ohneWeg }) ? null : "tiefe";
+}
+
 /** Ist das Rechteck kleiner als das Mindestmaß seines Typs? */
 export function unterMindestmass(typ: BauteilTyp, r: Rechteck, ctx: HofKontext): boolean {
   const min = mindestmass(typ, ctx);
@@ -257,7 +264,7 @@ export type BauErgebnis = { ok: true; bauteil: Bauteil; kostenEur: number } | { 
 /** Baut ein Bauteil sofort (keine Bauzeit) und bucht die Kosten ab. */
 export function bauen(hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, flaeche?: FlaechenWahl): BauErgebnis {
   const ohneWeg = typ === "stellflaeche" ? flaeche?.ohneWeg : undefined;
-  const f = pruefeLage(hof, typ, r, ctx) ?? (ohneWeg && unterMindestmass(typ, r, ctx) ? "zuKlein" : ohneWeg && !tiefePasst({ ...r, platzLangM: flaeche!.platzLangM, ohneWeg }) ? "tiefe" : null);
+  const f = pruefeBau(hof, typ, r, ctx, flaeche);
   if (f) return { ok: false, fehler: f };
   const bauteil: Bauteil = { id: hof.naechsteId, typ, x: r.x, y: r.y, b: r.b, t: r.t };
   if (typ === "ladeplatz") bauteil.ladeleistungKw = ctx.cfg.ladeleistungKw.standard;

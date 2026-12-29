@@ -37,7 +37,7 @@ export interface FlaechenInfo {
 export type FlaechenPlaetze = Omit<FlaechenInfo, "stationen">;
 
 /** Erreicht ein Bus diesen Platz der Fläche, über eine angeschlossene Gasse oder ohne Weg über seine Stirnseite (A3d-10, A3d-28)? */
-export const platzErreichbar = (fl: Pick<FlaechenPlaetze, "angeschlossen">, pl: FlaechenPlatz): boolean => fl.angeschlossen[pl.gasse];
+export const platzErreichbar = (fl: { angeschlossen: readonly boolean[] }, pl: FlaechenPlatz): boolean => fl.angeschlossen[pl.gasse];
 
 export interface HofMeldung {
   code: HofMeldungCode;

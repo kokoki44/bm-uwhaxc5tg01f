@@ -299,6 +299,8 @@ export interface BetriebshofConfig {
      * mit zwei Fingern, Anteil des Ausschnitts je Pfeiltaste, Bewegung in Bildpunkten, die noch als Klick gilt.
      */
     zoom: Record<"minAusschnittM" | "knopfStufe" | "radStufe" | "radZeilePx" | "radHoechstPx" | "aufziehenFaktor" | "verschiebenAnteil" | "klickToleranzPx", number>;
+    /** Aufhellung nicht erreichbarer Plätze einer Stellplatzfläche und Deckkraft ihrer Nummern (A3d-28). */
+    unerreichbarDeckkraft: number;
     farben: Record<"grund" | "grundRand" | "raster" | "bauteilRand" | "text" | "torRand" | "nichtVerbunden" | "auswahl" | "weg" | "geplant" | "station", string>;
   };
   seitenabstandM: number;

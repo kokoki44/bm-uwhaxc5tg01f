@@ -66,6 +66,10 @@ test("Anbau zur L-Form: Rückfrage mit beiden Zahlen, sie verfällt bei jeder Ä
   await verfallen();
   await page.getByTestId("flaeche-aufstellung").selectOption("senkrecht");
   await frageMitEingabe();
+  await page.getByTestId("flaeche-weg").selectOption("ohne");
+  await verfallen();
+  await page.getByTestId("flaeche-weg").selectOption("mit");
+  await frageMitEingabe();
   await page.getByTestId("werkzeug-lager").check();
   await verfallen();
   await frageMitEingabe();

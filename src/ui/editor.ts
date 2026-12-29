@@ -1,7 +1,7 @@
 import { config } from "../config";
 import { analysiereHof, platzErreichbar, zufahrtOhneWeg, type FlaechenInfo, type HofAnalyse, type HofMeldung, type Kapazitaet, type TrennGrund } from "../depot/analyse";
 import {
-  BAUBAR, BEFAHRBAR, baukostenEur, groessterJeBauart, hatStation, mindestmass, passtBus, pruefeLage, zukaufHoechstM, zukaufKostenEur,
+  BAUBAR, BEFAHRBAR, baukostenEur, groessterJeBauart, hatStation, mindestmass, passtBus, pruefeBau, zukaufHoechstM, zukaufKostenEur,
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext, type StationsOrt,
 } from "../depot/hof";
 import { platzAbEcke, platzMass, platzUmPunkt, type PlatzLage } from "../depot/platz";
@@ -14,8 +14,9 @@ import {
   abrissErstattungEur, ausgebauteStationen, ausgebautInHalle, geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planBaueLadestation, planBaueLadestationAus, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeHallenStationen, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
   type HofPlan, type KaufPruefung, type PlanKontext, type SchrittFolgen,
 } from "../fleet/plan";
-import { stellflaechenMuster, tiefenOhneWeg, ungenutztM2, type Aufstellung, type FlaechenMuster, type FlaechenPlatz } from "../depot/stellflaeche";
-import { gasseVon, laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
+import { musterOhneWeg, reihenRichtung, reihenTiefe, stellflaechenMuster, tiefenOhneWeg, ungenutztM2, type Aufstellung, type FlaechenMuster, type FlaechenPlatz, type Reihen } from "../depot/stellflaeche";
+import { zieheOhneWeg, type GezogeneFlaeche } from "../depot/ziehen";
+import { gasseVon, laengsterBus, platzbedarf, standardFlaeche, tiefePasst, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
 import { torAnbindung } from "../world/standorte";
@@ -182,14 +183,22 @@ export function oeffneEditor(k: EditorKontext): void {
   const [ly, ey] = feld("e-y", t("editor.y"));
   const [lb, eb] = feld("e-b", t("editor.breite"));
   const [lt, et] = feld("e-t", t("editor.tiefe"));
-  // Platzgröße für Stellplatz und Stellplatzfläche (A3d-7, A3d-21), Aufstellung nur für die Fläche (A3d-9)
+  // Platzgröße für Stellplatz und Stellplatzfläche (A3d-7, A3d-21), mit oder ohne Weg (A3d-28) und Aufstellung nur für die Fläche (A3d-9)
   const platzWahl = h("select", { id: "e-platzgroesse", "data-testid": "flaeche-platzgroesse", "aria-describedby": "e-baukosten" });
   const aufstellungWahl = h("select", { id: "e-aufstellung", "data-testid": "flaeche-aufstellung" },
     ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: t(`aufstellung.${a}`) })));
   const la = h("label", { for: "e-aufstellung", text: t("editor.flaeche.aufstellung") });
+  const wegWahl = h("select", { id: "e-weg", "data-testid": "flaeche-weg", "aria-describedby": "e-baukosten" },
+    h("option", { value: "mit", text: t("editor.flaeche.wegMit"), selected: true }), h("option", { value: "ohne", text: t("editor.flaeche.wegOhne") }));
+  const lw = h("label", { for: "e-weg", text: t("editor.flaeche.weg") });
+  const ohneWegGewaehlt = () => wegWahl.value === "ohne";
+  // Ohne Weg kann die eingerastete Tiefe größer sein als die Länge der Reihen: Der Text nennt die Reihen statt der Busse
+  wegWahl.addEventListener("change", () => {
+    for (const o of aufstellungWahl.options) o.text = t(`aufstellung.${ohneWegGewaehlt() ? "ohneWeg." : ""}${o.value as Aufstellung}`);
+  });
   const flaechenEinstellung = h("div", { class: "zweispaltig", "data-testid": "flaeche-einstellung", hidden: true },
-    h("label", { for: "e-platzgroesse", text: t("editor.flaeche.platzgroesse") }), platzWahl, la, aufstellungWahl);
-  for (const x of [platzWahl, aufstellungWahl]) x.addEventListener("change", () => (verwerfeBauFrage(), zeigeStelle()));
+    h("label", { for: "e-platzgroesse", text: t("editor.flaeche.platzgroesse") }), platzWahl, lw, wegWahl, la, aufstellungWahl);
+  for (const x of [platzWahl, wegWahl, aufstellungWahl]) x.addEventListener("change", () => (verwerfeBauFrage(), zeigeStelle()));
   const bauKnopf = h("button", { type: "submit", class: "primaer", "data-testid": "editor-bauen", text: t("editor.bauen") });
   const bauKosten = h("p", { id: "e-baukosten", class: "hilfe", "data-testid": "editor-baukosten" });
   const eingabe = h("form", { class: "eingabe", "data-testid": "editor-eingabe" }, h("h3", { text: t("editor.eingabe") }), h("div", { class: "zweispaltig" }, lx, ex, ly, ey, lb, eb, lt, et), flaechenEinstellung, bauKosten, bauKnopf);
@@ -415,6 +424,14 @@ export function oeffneEditor(k: EditorKontext): void {
     const g = platzGroessen().find((x) => x.wert === platzWahl.value) ?? platzGroessen()[0];
     return g ? { ...g.wahl, aufstellung: aufstellungWahl.value as Aufstellung } : standardFlaeche(cfg);
   }
+  /** Zuletzt gezogene Fläche ohne Weg. Stehen ihre Maße noch in den Feldern, gilt dort auch ihre Richtung der Reihen. */
+  let zuletztGezogen: (GezogeneFlaeche & { aufstellung: Aufstellung }) | null = null;
+  /** Einstellungen für eine neue Fläche mit diesen Maßen, ohne Weg mit der Richtung ihrer Reihen (A3d-28). */
+  function neueFlaeche(r: Rechteck): FlaechenWahl {
+    const w = flaechenWahl(), z = zuletztGezogen;
+    if (!ohneWegGewaehlt()) return w;
+    return { ...w, ohneWeg: z && z.r.b === r.b && z.r.t === r.t && z.aufstellung === w.aufstellung ? z.reihen : reihenRichtung(r, w.aufstellung) };
+  }
 
   function waehleWerkzeug(w: BauteilTyp | "auswahl") {
     verwerfeBauFrage();
@@ -422,7 +439,7 @@ export function oeffneEditor(k: EditorKontext): void {
     entferneVorschau();
     const einzeln = w === "stellplatz", flaeche = w === "stellflaeche";
     flaechenEinstellung.hidden = !einzeln && !flaeche;
-    for (const x of [la, aufstellungWahl]) x.hidden = !flaeche;
+    for (const x of [lw, wegWahl, la, aufstellungWahl]) x.hidden = !flaeche;
     // Ein einzelner Stellplatz hat eine feste Größe (A3d-21): keine Eingabe von Breite und Tiefe
     for (const x of [lb, eb, lt, et]) x.hidden = einzeln;
     if (einzeln || flaeche) fuellePlatzWahl();
@@ -455,26 +472,36 @@ export function oeffneEditor(k: EditorKontext): void {
     const r = { x: 0, y: 0, b: Number(eb.value) || 0, t: Number(et.value) || 0 };
     bauKosten.textContent = werkzeug === "auswahl" ? t("editor.auswahlHilfe") : kostenText(werkzeug, r);
     // Stellplatzfläche: Zahl der Plätze sofort (Konzept)
-    if (werkzeug === "stellflaeche") bauKosten.textContent += " " + plaetzeText(musterFuer(r));
+    if (werkzeug === "stellflaeche") bauKosten.textContent += " " + flaechenText(r);
   }
   const kostenText = (typ: BauteilTyp, r: Rechteck) => t("editor.baukosten", { kosten: euro(baukostenEur(typ, r, cfg)) });
   /** Muster einer neuen Stellplatzfläche mit den gewählten Einstellungen. */
-  function musterFuer(r: Rechteck): FlaechenMuster {
-    const w = flaechenWahl();
-    return stellflaechenMuster(r, w.platzKurzM, w.platzLangM, w.aufstellung, cfg.stellflaeche.gassenbreiteM);
+  function musterFuer(r: Rechteck, w = neueFlaeche(r)): FlaechenMuster {
+    return w.ohneWeg ? musterOhneWeg(r, w.platzKurzM, w.platzLangM, w.ohneWeg) : stellflaechenMuster(r, w.platzKurzM, w.platzLangM, w.aufstellung, cfg.stellflaeche.gassenbreiteM);
   }
-  function plaetzeText(m: FlaechenMuster): string {
+  /** Plätze einer neuen Fläche mit diesen Maßen, oder dass ihre Tiefe ohne Weg nicht passt. */
+  function flaechenText(r: Rechteck): string {
+    const w = neueFlaeche(r);
+    return tiefePasst({ ...r, ...w }) ? plaetzeText(musterFuer(r, w), w.ohneWeg) : t("zeichen.warnung", { text: baufehlerText("tiefe", "stellflaeche", r, w) });
+  }
+  function plaetzeText(m: FlaechenMuster, ohneWeg?: Reihen): string {
     // Ungenutzte Restfläche sofort sichtbar (Vorbereitung 3d, Punkt 11; Regression Prüfung 3d, B5)
     const rest = ungenutztM2(m.ungenutzt);
-    return t("editor.flaeche.vorschau", { n: m.plaetze.length, gassen: m.gassen.length }) + (rest > 0 ? " " + t("editor.flaeche.ungenutzt", { m: zahl(rest) }) : "");
+    const plaetze = ohneWeg ? t("editor.flaeche.vorschauOhneWeg", { n: m.plaetze.length, reihen: t(`reihen.${ohneWeg}`) }) : t("editor.flaeche.vorschau", { n: m.plaetze.length, gassen: m.gassen.length });
+    return plaetze + (rest > 0 ? " " + t("editor.flaeche.ungenutzt", { m: zahl(rest) }) : "");
   }
   /** Eine Fläche ohne Weg passt mit der neuen Wahl nicht mehr in ihre Tiefe (A3d-28). */
   const tiefeText = ([eine, zwei]: readonly [number, number], b: Bauteil) => t("editor.flaeche.aendernTiefe", { name: bezeichnung(b), eine: zahl(eine), zwei: zahl(zwei) });
-  function baufehlerText(fehler: BauFehler, typ: BauteilTyp): string {
-    const [eine, zwei] = tiefenOhneWeg(flaechenWahl().platzLangM);
+  function baufehlerText(fehler: BauFehler, typ: BauteilTyp, r?: Rechteck, w?: FlaechenWahl): string {
+    if (fehler === "tiefe" && r && w?.ohneWeg) {
+      const [eine, zwei] = tiefenOhneWeg(w.platzLangM);
+      return t(w.ohneWeg === "y" ? "editor.baufehler.tiefeInBreite" : "editor.baufehler.tiefe", { tiefe: zahl(reihenTiefe(r, w.ohneWeg)), eine: zahl(eine), zwei: zahl(zwei) });
+    }
     const m = mindestmass(typ, k.ctx);
-    return t(`editor.baufehler.${fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang), gasse: zahl(cfg.stellflaeche.gassenbreiteM), eine: zahl(eine), zwei: zahl(zwei) });
+    return t(`editor.baufehler.${fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang), gasse: zahl(cfg.stellflaeche.gassenbreiteM) });
   }
+  /** Beim Ziehen ohne Weg passt nicht einmal eine Reihe aufs Grundstück (A3d-28). */
+  const keineReiheText = (freiM: number) => t("editor.baufehler.keineReihe", { frei: zahl(freiM), eine: zahl(tiefenOhneWeg(flaechenWahl().platzLangM)[0]) });
 
   /** Meldung unter dem Bauen: Fehler rot mit Warnzeichen, Erfolg neutral. */
   function melde(text: string, ok = false) {
@@ -553,13 +580,13 @@ export function oeffneEditor(k: EditorKontext): void {
 
   function versucheBau(r: Rechteck) {
     if (werkzeug === "auswahl") return;
-    baue({ typ: werkzeug, r, ...(werkzeug === "stellflaeche" ? { flaeche: flaechenWahl() } : {}) }, true);
+    baue({ typ: werkzeug, r, ...(werkzeug === "stellflaeche" ? { flaeche: neueFlaeche(r) } : {}) }, true);
   }
   function baue(wunsch: Bauwunsch, nachfragen: boolean) {
     verwerfeBauFrage();
     // Belegte Plätze bleiben: Verschöbe der Bau welche, bleiben Teile eigenständig (A3d-17); unter dem Mindestmaß nur, wenn er verschmilzt (A3d-19)
     const e = planBaue(plan, planKontext, wunsch.typ, wunsch.r, wunsch.flaeche, nachfragen ? analyse : undefined);
-    if (!e.ok) return e.fehler === "platzverlust" ? frageBau(wunsch, t("editor.platzverlust", { vorher: e.vorher, nachher: e.nachher })) : melde(baufehlerText(e.fehler, wunsch.typ));
+    if (!e.ok) return e.fehler === "platzverlust" ? frageBau(wunsch, t("editor.platzverlust", { vorher: e.vorher, nachher: e.nachher })) : melde(baufehlerText(e.fehler, wunsch.typ, wunsch.r, wunsch.flaeche));
     ausgewaehlt = e.bauteil.id;
     ausgewaehlterPlatz = null;
     ausFeldern = false;
@@ -583,8 +610,8 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   const meldungText = (m: HofMeldung) => {
-    const b = hof.bauteile.find((x) => x.id === m.bauteil);
-    return t(`editor.meldung.${m.code}` as TextKey, { bauteil: b ? bezeichnung(b) : "", m: zahl(config.betriebshof.wendeflaecheMinM) });
+    const b = hof.bauteile.find((x) => x.id === m.bauteil), fl = analyse.flaechen.get(m.bauteil ?? -1);
+    return t(`editor.meldung.${m.code}` as TextKey, { bauteil: b ? bezeichnung(b) : "", n: fl?.erreichbar ?? 0, gesamt: fl?.muster.plaetze.length ?? 0, m: zahl(config.betriebshof.wendeflaecheMinM) });
   };
 
   /** Ist die linke Maustaste (oder der Finger) im Editor gedrückt? */
@@ -898,7 +925,7 @@ export function oeffneEditor(k: EditorKontext): void {
       h("h3", { text: bezeichnung(b) }),
       neu ? h("p", { class: "fett", text: t("plan.nichtGekauft") }) : null,
       h("p", { text: t("editor.lageMasse", { x: b.x, y: b.y, b: b.b, t: b.t, flaeche: zahl(b.b * b.t) }) }),
-      h("p", { "data-testid": "auswahl-kapazitaet", text: kapazitaetText(analyse.kapazitaet.get(b.id)!) }),
+      h("p", { "data-testid": "auswahl-kapazitaet", text: b.ohneWeg ? ohneWegText(b, b.ohneWeg) : kapazitaetText(analyse.kapazitaet.get(b.id)!) }),
       h("p", { text: analyse.verbunden.has(b.id) ? t("editor.verbunden") : t("editor.nichtVerbunden") }),
     ];
     if (w) zeilen.push(h("p", { "data-testid": "auswahl-weg", class: "fett", text: t("editor.weg", { m: zahl(w.laengeM), s: zahl(w.fahrzeitS), kmh: cfg.hofGeschwindigkeitKmh }) }));
@@ -936,6 +963,10 @@ export function oeffneEditor(k: EditorKontext): void {
     return zeilen.filter((z): z is Node => !!z);
   }
 
+  /** Kapazität einer Fläche ohne Weg: Statt der langen Seite steht da die Richtung der Reihen, sie stimmt bei jeder Form (A3d-28). */
+  const ohneWegText = (b: Bauteil, reihen: Reihen) =>
+    t("kap.stellflaecheOhneWeg", { n: analyse.flaechen.get(b.id)!.muster.plaetze.length, kurz: zahl(b.platzKurzM!), lang: zahl(b.platzLangM!), reihen: t(`reihen.${reihen}`) });
+
   /** Auswählen lassen sich erreichbare Plätze, und alle mit Ladestation, damit sie sich immer ausbauen lässt. */
   const waehlbar = (fl: FlaechenInfo, pl: FlaechenPlatz) => platzErreichbar(fl, pl) || !!stationAmPlatz(fl, pl);
 
@@ -971,17 +1002,18 @@ export function oeffneEditor(k: EditorKontext): void {
     const aktuell = groessen.find(istAktuell)!;
     const neuGroesse = h("select", { id: "e-neu-groesse", "data-testid": "auswahl-flaeche-groesse" }, ...groessen.map((g) => h("option", { value: g.wert, text: g.text, selected: g === aktuell })));
     const neuAufstellung = h("select", { id: "e-neu-aufstellung", "data-testid": "auswahl-flaeche-aufstellung" },
-      ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: t(`aufstellung.${a}`), selected: a === b.aufstellung })));
+      ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: b.ohneWeg ? t(`reihen.${a === b.aufstellung ? b.ohneWeg : b.ohneWeg === "x" ? "y" : "x"}`) : t(`aufstellung.${a}`), selected: a === b.aufstellung })));
     // Eine Fläche mit schmaleren Gassen aus einem älteren Spielstand bekommt dabei die neue Breite, auch bei gleicher Größe (A3d-27). Ohne Weg gibt es keine Gassen (A3d-28)
     const gasseNeu = cfg.stellflaeche.gassenbreiteM, gasse = b.ohneWeg ? gasseNeu : gasseVon(b, cfg);
     if (gasse !== gasseNeu) out.push(h("p", { class: "hilfe", "data-testid": "auswahl-flaeche-gasse", text: t("editor.flaeche.gasseAlt", { alt: zahl(gasse), neu: zahl(gasseNeu) }) }));
     const aendern = h("button", { type: "button", "data-testid": "auswahl-flaeche-aendern", text: gasse === gasseNeu ? t("editor.flaeche.aendern") : t("editor.flaeche.aendernGasse", { gasse: zahl(gasseNeu) }) });
     const bestaetigen = h("button", { type: "button", class: "primaer", "data-testid": "auswahl-flaeche-aendern-ja", hidden: true, text: t("editor.flaeche.aendernJa") });
     const neueWahl = (): FlaechenWahl => ({ ...groessen.find((x) => x.wert === neuGroesse.value)!.wahl, aufstellung: neuAufstellung.value as Aufstellung });
+    const keinPlatzText = b.ohneWeg ? "editor.flaeche.aendernKeinPlatzOhneWeg" : "editor.flaeche.aendernKeinPlatz";
     const aendere = () => {
       const e = planAendereFlaeche(plan, planKontext, b.id, neueWahl());
       if (!e.ok && e.fehler === "tiefe") return melde(tiefeText(e.tiefen, b));
-      if (!e.ok) return melde(t(e.fehler === "keinPlatz" ? "editor.flaeche.aendernKeinPlatz" : e.fehler === "zuKlein" ? "editor.flaeche.aendernZuKlein" : e.fehler === "ladestation" ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
+      if (!e.ok) return melde(t(e.fehler === "keinPlatz" ? keinPlatzText : e.fehler === "zuKlein" ? "editor.flaeche.aendernZuKlein" : e.fehler === "ladestation" ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
       ausgewaehlterPlatz = null;
       aenderung(t("editor.flaeche.geaendert", { name: bezeichnung(b) }), e);
     };
@@ -991,7 +1023,7 @@ export function oeffneEditor(k: EditorKontext): void {
       // Belegte Plätze zuerst prüfen, an einer Kopie
       if (!aendereFlaeche(structuredClone(hof), b.id, neueWahl(), belegt, k.ctx))
         return melde(t(aendereFlaeche(ohneStationen(hof), b.id, neueWahl(), belegt, k.ctx) ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
-      if (folge.gesperrt) return melde(t(folge.zuKlein ? "editor.flaeche.aendernZuKlein" : "editor.flaeche.aendernKeinPlatz", { name: bezeichnung(b) }));
+      if (folge.gesperrt) return melde(t(folge.zuKlein ? "editor.flaeche.aendernZuKlein" : keinPlatzText, { name: bezeichnung(b) }));
       if (!folge.warnen) return aendere();
       const { vorher, nachher } = folge;
       const alleErreichbar = vorher.alle === vorher.erreichbar && nachher.alle === nachher.erreichbar;
@@ -1008,7 +1040,7 @@ export function oeffneEditor(k: EditorKontext): void {
         meldung.className = "meldung";
         meldung.textContent = "";
       });
-    out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-neu-groesse", text: t("editor.flaeche.platzgroesse") }), neuGroesse, h("label", { for: "e-neu-aufstellung", text: t("editor.flaeche.aufstellung") }), neuAufstellung), aendern, bestaetigen);
+    out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-neu-groesse", text: t("editor.flaeche.platzgroesse") }), neuGroesse, h("label", { for: "e-neu-aufstellung", text: t(b.ohneWeg ? "editor.flaeche.reihen" : "editor.flaeche.aufstellung") }), neuAufstellung), aendern, bestaetigen);
     return out;
   }
 
@@ -1039,15 +1071,16 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   // Zeichnen der Draufsicht
-  /** Zeichnet das Muster einer Stellplatzfläche: Gassen, ungenutzte Fläche schraffiert, Plätze mit Nummer. Für den Hof und die Vorschau. */
+  /** Zeichnet das Muster einer Stellplatzfläche: Gassen, ungenutzte Fläche schraffiert, Plätze mit Nummer, nicht erreichbare blasser. Für den Hof und die Vorschau. */
   function zeichneMuster(g: SVGElement, m: FlaechenMuster, angeschlossen?: readonly boolean[], gewaehlteNr?: number) {
     m.gassen.forEach((r, gi) =>
       g.append(NS("rect", { x: r.x, y: r.y, width: r.b, height: r.t, fill: cfg.bauteile.fahrweg.farbe, "fill-opacity": angeschlossen?.[gi] ?? true ? 0.9 : 0.4, "data-testid": "flaeche-gasse" })));
     for (const r of m.ungenutzt) g.append(NS("rect", { x: r.x, y: r.y, width: r.b, height: r.t, fill: "url(#schraffur)", "data-testid": "flaeche-ungenutzt" }));
     for (const pl of m.plaetze) {
-      const gewaehlt = pl.nr === gewaehlteNr;
+      const gewaehlt = pl.nr === gewaehlteNr, erreichbar = !angeschlossen || platzErreichbar({ angeschlossen }, pl);
+      if (!erreichbar) g.append(NS("rect", { x: pl.x, y: pl.y, width: pl.b, height: pl.t, fill: Z.grund, "fill-opacity": cfg.zeichnung.unerreichbarDeckkraft, "data-testid": "flaeche-platz-blass" }));
       g.append(NS("rect", { x: pl.x, y: pl.y, width: pl.b, height: pl.t, fill: "none", stroke: gewaehlt ? Z.auswahl : Z.bauteilRand, "stroke-width": gewaehlt ? 3 : 0.5, "vector-effect": "non-scaling-stroke", "data-testid": "flaeche-platz" }));
-      const nr = NS("text", { x: pl.x + pl.b / 2, y: pl.y + pl.t / 2, "font-size": Math.min(1.4, Math.min(pl.b, pl.t) * 0.4), "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text });
+      const nr = NS("text", { x: pl.x + pl.b / 2, y: pl.y + pl.t / 2, "font-size": Math.min(1.4, Math.min(pl.b, pl.t) * 0.4), "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text, ...(erreichbar ? {} : { "fill-opacity": cfg.zeichnung.unerreichbarDeckkraft }) });
       nr.textContent = String(pl.nr);
       g.append(nr);
     }
@@ -1270,9 +1303,9 @@ export function oeffneEditor(k: EditorKontext): void {
     gezeigt = "";
   }
   /** Warum sich das Rechteck hier nicht bauen lässt (ohne belegte Plätze); der Rahmen wird dann rot und schraffiert. Geplant werden darf über den Kontostand hinaus. */
-  function pruefeVorschau(rahmen: SVGElement, typ: BauteilTyp, r: Rechteck): BauFehler | null {
+  function pruefeVorschau(rahmen: SVGElement, typ: BauteilTyp, r: Rechteck, w?: FlaechenWahl): BauFehler | null {
     const leer = r.b === 0 || r.t === 0;
-    const grund = leer ? null : pruefeLage(hof, typ, r, k.ctx);
+    const grund = leer ? null : pruefeBau(hof, typ, r, k.ctx, w);
     rahmen.setAttribute("stroke", grund ? Z.nichtVerbunden : Z.text);
     rahmen.setAttribute("fill", grund ? "url(#schraffur)" : cfg.bauteile[typ].farbe);
     return grund;
@@ -1296,10 +1329,10 @@ export function oeffneEditor(k: EditorKontext): void {
    */
   function zeigeStelle() {
     if (bauFrage) {
-      const { typ, r } = bauFrage.wunsch;
+      const { typ, r, flaeche } = bauFrage.wunsch;
       zeichneVorschau(typ, r);
       vorschauMuster.replaceChildren();
-      if (typ === "stellflaeche") zeichneMuster(vorschauMuster, musterFuer(r));
+      if (typ === "stellflaeche") zeichneMuster(vorschauMuster, musterFuer(r, flaeche));
       return;
     }
     if (!ausFeldern) return zeigeBaukosten();
@@ -1331,19 +1364,19 @@ export function oeffneEditor(k: EditorKontext): void {
    * gebaut werden kann. Gerechnet wird nur bei einem neuen Rechteck auf dem Raster und ohne Analyse des Hofs; Anschluss,
    * Verschmelzen und belegte Plätze prüft erst der Bau (A3d-20).
    */
-  function zeigeFlaechenVorschau(rahmen: SVGElement, r: Rechteck) {
-    const schluessel = [r.x, r.y, r.b, r.t].join();
+  function zeigeFlaechenVorschau(rahmen: SVGElement, r: Rechteck, freiM?: number) {
+    const w = neueFlaeche(r), schluessel = [r.x, r.y, r.b, r.t, w.ohneWeg].join();
     if (schluessel === gezeigt) return;
     gezeigt = schluessel;
-    const grund = pruefeVorschau(rahmen, "stellflaeche", r);
+    const grund = pruefeVorschau(rahmen, "stellflaeche", r, w);
     vorschauMuster.replaceChildren();
     if (grund) {
-      bauKosten.textContent = `${kostenText("stellflaeche", r)} ${t("zeichen.warnung", { text: baufehlerText(grund, "stellflaeche") })}`;
+      bauKosten.textContent = `${kostenText("stellflaeche", r)} ${t("zeichen.warnung", { text: freiM === undefined ? baufehlerText(grund, "stellflaeche", r, w) : keineReiheText(freiM) })}`;
       return;
     }
-    const m = musterFuer(r);
+    const m = musterFuer(r, w);
     zeichneMuster(vorschauMuster, m);
-    bauKosten.textContent = `${kostenText("stellflaeche", r)} ${plaetzeText(m)}`;
+    bauKosten.textContent = `${kostenText("stellflaeche", r)} ${plaetzeText(m, w.ohneWeg)}`;
   }
 
   /**
@@ -1364,6 +1397,7 @@ export function oeffneEditor(k: EditorKontext): void {
     start = [amRaster(startRoh[0]), amRaster(startRoh[1])];
     startZeiger = { clientX: e.clientX, clientY: e.clientY };
     gezogen = false;
+    reihenBeimZiehen = null;
     svg.setPointerCapture(e.pointerId);
     felderVorher = [ex, ey, eb, et].map((i) => i.value);
   });
@@ -1375,9 +1409,19 @@ export function oeffneEditor(k: EditorKontext): void {
     ausFeldern = false;
     entferneVorschau();
   };
-  const rechteckAus = (p: [number, number]) => {
+  /** Richtung der Reihen bei der letzten Bewegung, solange eine Fläche ohne Weg gezogen wird. */
+  let reihenBeimZiehen: Reihen | null = null;
+  /** Rechteck vom Beginn des Ziehens bis zum Zeiger; bei einer Fläche ohne Weg mit eingerasteter Tiefe (A3d-28). */
+  const rechteckAus = (p: [number, number]): { r: Rechteck; freiM?: number } => {
+    if (werkzeug === "stellflaeche" && ohneWegGewaehlt() && gezogen) {
+      const { platzLangM, aufstellung } = flaechenWahl();
+      const z = zieheOhneWeg({ start: start!, zeiger: p, raster, platzLangM, aufstellung, grund: hof.grundstueck.flaeche, vorher: reihenBeimZiehen });
+      reihenBeimZiehen = z.reihen;
+      zuletztGezogen = { ...z, aufstellung };
+      return z;
+    }
     const q = [amRaster(p[0]), amRaster(p[1])];
-    return { x: Math.min(start![0], q[0]), y: Math.min(start![1], q[1]), b: Math.abs(q[0] - start![0]), t: Math.abs(q[1] - start![1]) };
+    return { r: { x: Math.min(start![0], q[0]), y: Math.min(start![1], q[1]), b: Math.abs(q[0] - start![0]), t: Math.abs(q[1] - start![1]) } };
   };
   const bauteilAn = ([x, y]: [number, number]) => hof.bauteile.find((b) => x >= b.x && x <= b.x + b.b && y >= b.y && y <= b.y + b.t);
   svg.addEventListener("pointermove", (e) => {
@@ -1404,11 +1448,11 @@ export function oeffneEditor(k: EditorKontext): void {
       return bauteilAn(p) ? zeigeBaukosten() : zeigePlatzVorschau(platzUmPunkt(hof, p, einzelMass(), raster, k.ctx));
     }
     if (!start || !gezogen || werkzeug === "auswahl") return;
-    const r = rechteckAus(hofPunkt(e));
+    const { r, freiM } = rechteckAus(hofPunkt(e));
     const rahmen = zeichneVorschau(werkzeug, r);
     if (werkzeug !== "stellflaeche") return;
     setzeFelder([r.x, r.y, r.b, r.t]);
-    zeigeFlaechenVorschau(rahmen, r);
+    zeigeFlaechenVorschau(rahmen, r, freiM);
   }
   svg.addEventListener("pointerleave", () => {
     zeiger = null;
@@ -1463,7 +1507,7 @@ export function oeffneEditor(k: EditorKontext): void {
     pruefeZiehen(e);
     if (!start || !startRoh) return;
     const p = hofPunkt(e);
-    const r = rechteckAus(p);
+    const { r, freiM } = rechteckAus(p);
     const einzeln = werkzeug === "stellplatz";
     const roh = einzeln ? p : startRoh;
     start = startRoh = null;
@@ -1480,7 +1524,7 @@ export function oeffneEditor(k: EditorKontext): void {
     else if (gezogen && werkzeug === "stellflaeche") setzeFelder(felderVorher);
     if (baut) {
       zeigeBaukosten();
-      return versucheBau(r);
+      return freiM === undefined ? versucheBau(r) : melde(keineReiheText(freiM));
     }
     const bauteil = bauteilAn(roh);
     // Klick auf eine freie Zelle: Sie wird die Stelle für "Bauen mit Eingabe" (A3d-23). Außerhalb des Grundstücks bleibt alles, wie es ist

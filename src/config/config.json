@@ -115,6 +115,7 @@
         "verschiebenAnteil": 0.15,
         "klickToleranzPx": 4
       },
+      "unerreichbarDeckkraft": 0.6,
       "farben": {
         "grund": "#ffffff",
         "grundRand": "#333333",
