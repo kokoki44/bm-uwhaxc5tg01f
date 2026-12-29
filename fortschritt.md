@@ -278,13 +278,13 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Tests:
 Nach Kokos freigegebenem Plan vom 29.12.2026, je Schritt ein Commit mit Tests:
 
 1. Altes Tor nach einem Zukauf: Liegt es nicht mehr am Rand, lässt es sich im Plan abreißen, solange es den Platz jedes wartenden Busses noch gibt (A3d-13). Gekauft wird erst, wenn alle Busse wieder Zufahrt haben. Ein Tor in Betrieb bleibt gesperrt. Dazu ein Spielstand aus der Fassung davor als Testdatei: Er belegt in den nächsten Schritten, dass alte Stände unverändert laden.
+2. Ziehen mit der Maus: In der Draufsicht wird kein Text mehr markiert, auch nicht, wenn das Ziehen auf einer Beschriftung beginnt oder über den Rand hinausgeht. Pfeiltasten, Zoom und die Übernahme von Eingabefeldern arbeiten weiter, in allen anderen Bereichen bleibt Text markierbar.
 
 ## Merkposten für spätere Etappen
 
 - Krankheit, Urlaub und Reservefahrer (Ausfälle): Etappe 5 (Kokos Entscheidung zu F11 vom 26.11.2026).
 - Wochenarbeitszeit: Der TV-N SH senkt sie ab 01.01.2027 auf 37,5 h. Wird in 4b mit dem Lohn geregelt, bis dahin bleibt die Spanne 10 bis 38 h (`personal.wochenstundenMin/Max`).
 - Reihenfolge ab 26.11.2026 (Kokos Vorgabe): erst Etappe 3d (Betriebshof-Ausbau: nur Bauteil-Verbund und Stellplatzfläche), danach 3c-2 (Wochenplan je Fahrer, Ruhezeit und Wochenregeln). 4a braucht erst 3c-2.
-- Betriebshof-Editor: Beim Ziehen über beschriftete Bauteile markiert der Browser deren Text blau. Nur ein Schönheitsfehler, bleibt vorerst so.
 - Hof-Vorlagen und Planungsassistent: weiter Vorschlag, nicht Teil von 3d.
 - Etappe 3c-2: Ziehen mit der Maus auf der Fahrer-Zeitleiste (Frage 6 aus 3c-1).
 - Etappe 6: Wendezeit als planmäßige Pause nach TV-N SH Anlage 3 § 4 Abs. 2 erneut ansehen (betrifft Linien mit Haltestellenabstand über 3 km, Frage 3 aus 3c-1).

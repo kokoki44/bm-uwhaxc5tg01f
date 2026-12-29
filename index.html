@@ -97,7 +97,8 @@
       .editor-zoom { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--flaeche); border-bottom: 1px solid #c8c8c8; font-size: 13px; }
       .editor-zoom button { flex: none; min-width: 2.4em; white-space: nowrap; }
       .editor-zoom .hilfe { margin: 0; }
-      .editor-ansicht { flex: 1; min-height: 0; }
+      /* Ziehen in der Draufsicht markiert keinen Text. Den Fokus setzt weiter der Browser, deshalb kein preventDefault */
+      .editor-ansicht { flex: 1; min-height: 0; -webkit-user-select: none; user-select: none; }
       .editor-ansicht:focus-visible { outline-offset: -3px; }
       .editor-ansicht.verschiebt svg { cursor: grabbing; }
       .editor-mitte svg { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; font-family: system-ui, sans-serif; }
