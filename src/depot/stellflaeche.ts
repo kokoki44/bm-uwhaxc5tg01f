@@ -76,6 +76,16 @@ export function stellflaechenMuster(
   return { plaetze: plaetze.map((p, i) => ({ ...p, nr: i + 1 })), gassen: gassenR, ungenutzt };
 }
 
+const verzeichnis = new WeakMap<FlaechenMuster, Map<string, FlaechenPlatz>>();
+const zehntelMm = (x: number, y: number) => `${Math.round(x * 1e4)}:${Math.round(y * 1e4)}`;
+
+/** Platz des Musters mit dieser Nordwestecke, oder undefined. Mit Verzeichnis, weil große Höfe viele Plätze und Ladestationen haben. */
+export function platzAn(m: FlaechenMuster, x: number, y: number): FlaechenPlatz | undefined {
+  let v = verzeichnis.get(m);
+  if (!v) verzeichnis.set(m, (v = new Map(m.plaetze.map((p) => [zehntelMm(p.x, p.y), p]))));
+  return v.get(zehntelMm(x, y));
+}
+
 /** Ungenutzte Restfläche eines Musters in m², auf 1 m² gerundet (Hinweis im Editor, Vorbereitung 3d Punkt 11). */
 export function ungenutztM2(rest: readonly { b: number; t: number }[]): number {
   return Math.round(rest.reduce((s, r) => s + r.b * r.t, 0));

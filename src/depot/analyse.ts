@@ -1,10 +1,10 @@
 import type { BetriebshofConfig } from "../config";
 import {
   BEFAHRBAR, BUSANLAGE, BUSPLATZ, GEBAEUDE, groessterJeBauart, kleinsterBus, mindestmass, passtBus, platzbedarf, RAUM,
-  type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext,
+  type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext, type Ladestation,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
-import { reihenRichtung, stellflaechenMuster, type Aufstellung, type FlaechenMuster, type Reihen } from "./stellflaeche";
+import { platzAn, reihenRichtung, stellflaechenMuster, type Aufstellung, type FlaechenMuster, type Reihen } from "./stellflaeche";
 import { beruehrenSich, bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
@@ -27,6 +27,8 @@ export interface FlaechenInfo {
   anschlussAn: number[][];
   /** Erreichbare Plätze (Platz an einer angeschlossenen Gasse). */
   erreichbar: number;
+  /** Ladestationen nach Platznummer, auch an nicht erreichbaren Plätzen (A3d-25). */
+  stationen: ReadonlyMap<number, Ladestation>;
 }
 
 export interface HofMeldung {
@@ -737,7 +739,12 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const anschlussAn = gassenAnschluss(muster, fahrErreichbar);
     const angeschlossen = anschlussAn.map((x) => x.length > 0);
     const erreichbar = muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length;
-    flaechen.set(v.id, { id: v.id, rechteck, reihen, muster, angeschlossen, anschlussAn, erreichbar });
+    const stationen = new Map<number, Ladestation>();
+    for (const s of teile.flatMap((b) => b.stationen ?? [])) {
+      const pl = platzAn(muster, s.x, s.y);
+      if (pl) stationen.set(pl.nr, s);
+    }
+    flaechen.set(v.id, { id: v.id, rechteck, reihen, muster, angeschlossen, anschlussAn, erreichbar, stationen });
     if (erreichbar > 0) {
       for (const id of v.teile) verbunden.add(id);
       if (angeschlossen.some((x) => !x)) warnungen.push({ code: "gasseOhneAnschluss", bauteil: v.id });
@@ -807,7 +814,11 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
       summe.stellplaetze++;
       if (k.ladeleistungKw !== undefined) summe.ladepunkte++;
     } else if (k.art === "halle") summe.hallenplaetze += k.plaetze;
-    else if (k.art === "stellflaeche") summe.flaechenplaetze += flaechen.get(v.id)?.erreichbar ?? 0;
+    else if (k.art === "stellflaeche") {
+      const fl = flaechen.get(v.id)!;
+      summe.flaechenplaetze += fl.erreichbar;
+      if (fl.stationen.size) summe.ladepunkte += fl.muster.plaetze.filter((pl) => fl.stationen.has(pl.nr) && fl.angeschlossen[pl.gasse]).length;
+    }
     else if (k.art === "werkstatt") summe.werkstattArbeitsplaetze += k.arbeitsplaetze;
     else if (k.art === "tankstelle") summe.zapfsaeulen += k.zapfsaeulen;
     else if (k.art === "ladeplatz") summe.ladepunkte++;

@@ -22,6 +22,15 @@ export const RAUM: readonly BauteilTyp[] = ["buero", "lager", "toilette", "kuech
 /** Gebäude, an die Räume anschließen dürfen. */
 export const GEBAEUDE: readonly BauteilTyp[] = ["halle", "werkstatt", "waschanlage", ...RAUM];
 
+/** Ladestation an einem Platz einer Stellplatzfläche (A3d-25): Nordwestecke des Platzes in Hofmetern und Leistung. */
+export interface Ladestation {
+  /** Eigene, dauerhafte Id aus dem Zähler der Bauteile: Beim Nachrücken bleibt sie, ein neuer Einbau bekommt eine neue. */
+  id: number;
+  x: number;
+  y: number;
+  ladeleistungKw: number;
+}
+
 export interface Bauteil extends Rechteck {
   id: number;
   typ: BauteilTyp;
@@ -31,6 +40,8 @@ export interface Bauteil extends Rechteck {
   platzKurzM?: number;
   platzLangM?: number;
   aufstellung?: Aufstellung;
+  /** Nur bei der Stellplatzfläche: Ladestationen auf Plätzen, deren Nordwestecke in diesem Teil liegt, nach Id. Fehlt, wenn es keine gibt. */
+  stationen?: Ladestation[];
   /** Angebautes Teil, das nicht verschmilzt, weil sich sonst belegte Plätze verschieben würden (A3d-17). */
   eigenstaendig?: boolean;
   /**
@@ -150,31 +161,35 @@ export function baukostenEur(typ: BauteilTyp, r: { b: number; t: number }, cfg: 
   return cent(r.b * r.t * cfg.bauteile[typ].kostenEurM2);
 }
 
-/**
- * Ladestationen eines Teils, die zu seinem Preis je m² dazukommen (A3d-25). Beim Ladeplatz steckt sie schon darin. Kosten,
- * Erstattung und Plan rechnen nur mit dieser Zahl, nicht damit, wie das Teil seine Stationen speichert.
- */
-export const ladestationen = (b: Bauteil): number => (b.typ === "stellplatz" && b.ladeleistungKw !== undefined ? 1 : 0);
+/** Hat der einzelne Stellplatz eine Ladestation? */
+export const hatStation = (b: Bauteil): boolean => b.typ === "stellplatz" && b.ladeleistungKw !== undefined;
 
 /**
- * Was es kostet und bringt, aus dem Teil `vorher` das Teil `nachher` zu machen (gleiche Id; null: gab oder gibt es nicht).
- * Die einzige Stelle für Baukosten und Erstattungen, für das direkte Bauen und den Plan. Platz und Station werden einzeln
- * auf den Cent gerundet, damit Ausbau und Abriss nacheinander dasselbe bringen wie der Abriss allein.
+ * Schlüssel der Ladestationen eines Teils, die zu seinem Preis je m² dazukommen (A3d-25). Beim Ladeplatz steckt sie schon
+ * darin. Kosten, Erstattung und Plan rechnen nur damit: Derselbe Schlüssel vorher und nachher ist dieselbe Station, auch
+ * wenn sie nachgerückt ist und jetzt an einem anderen Teil steht. Am Stellplatz ist es seine Id, auf der Fläche ihre eigene.
  */
-export function umbauEur(vorher: Bauteil | null, nachher: Bauteil | null, cfg: BetriebshofConfig): { neuEur: number; erstattungEur: number } {
-  const teil = (b: Bauteil) => baukostenEur(b.typ, b, cfg), zurueck = (eur: number) => cent(eur * cfg.abrissErstattung);
-  const mehr = (nachher ? ladestationen(nachher) : 0) - (vorher ? ladestationen(vorher) : 0);
-  return {
-    neuEur: cent((nachher && !vorher ? teil(nachher) : 0) + Math.max(0, mehr) * cfg.ladestationEur),
-    erstattungEur: cent((vorher && !nachher ? zurueck(teil(vorher)) : 0) + Math.max(0, -mehr) * zurueck(cfg.ladestationEur)),
+export const ladestationen = (b: Bauteil): string[] => (hatStation(b) ? [String(b.id)] : (b.stationen ?? []).map((s) => String(s.id)));
+
+/**
+ * Was es kostet und bringt, aus den Teilen `vorher` die Teile `nachher` zu machen; verglichen werden Teile nach Id und
+ * Ladestationen nach Schlüssel. Die einzige Stelle für Baukosten und Erstattungen, für das direkte Bauen und den Plan.
+ * Teil und Station werden einzeln auf den Cent gerundet, damit Ausbau und Abriss nacheinander dasselbe bringen wie der
+ * Abriss allein.
+ */
+export function umbauEur(vorher: readonly Bauteil[], nachher: readonly Bauteil[], cfg: BetriebshofConfig): { neuEur: number; erstattungEur: number } {
+  const eur = (teile: readonly Bauteil[], ohne: readonly Bauteil[], betrag: (voll: number) => number) => {
+    const ids = new Set(ohne.map((b) => b.id)), stationen = new Set(ohne.flatMap(ladestationen));
+    return cent(teile.reduce((s, b) => s + (ids.has(b.id) ? 0 : betrag(baukostenEur(b.typ, b, cfg))) + ladestationen(b).filter((x) => !stationen.has(x)).length * betrag(cfg.ladestationEur), 0));
   };
+  return { neuEur: eur(nachher, vorher, cent), erstattungEur: eur(vorher, nachher, (voll) => cent(voll * cfg.abrissErstattung)) };
 }
 
 export function neuerHof(g: Grundstueck): Betriebshof {
   return { version: 2, grundstueck: g, bauteile: [], naechsteId: 1 };
 }
 
-export type BauFehler = "ungueltigeMasse" | "zuKlein" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz";
+export type BauFehler = "ungueltigeMasse" | "zuKlein" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz" | "ladestation";
 
 /** Prüft, ob ein Bauteil an dieser Stelle gebaut werden darf (ohne Geld). */
 export function pruefeLage(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, ohneId?: number): BauFehler | null {
@@ -213,7 +228,7 @@ export function bauen(hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechte
   const bauteil: Bauteil = { id: hof.naechsteId, typ, x: r.x, y: r.y, b: r.b, t: r.t };
   if (typ === "ladeplatz") bauteil.ladeleistungKw = ctx.cfg.ladeleistungKw.standard;
   if (typ === "stellflaeche") Object.assign(bauteil, flaeche ?? standardFlaeche(ctx.cfg));
-  const kostenEur = umbauEur(null, bauteil, ctx.cfg).neuEur;
+  const kostenEur = umbauEur([], [bauteil], ctx.cfg).neuEur;
   if (kasse.kontostandEur < kostenEur) return { ok: false, fehler: "geldFehlt" };
   hof.naechsteId++;
   hof.bauteile.push(bauteil);
@@ -221,52 +236,80 @@ export function bauen(hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechte
   return { ok: true, bauteil, kostenEur };
 }
 
-/** Reißt ein Bauteil samt Ladestation ab und erstattet einen Teil der Baukosten. */
+/** Reißt ein Bauteil samt seinen Ladestationen ab und erstattet einen Teil der Baukosten. */
 export function abreissen(hof: Betriebshof, kasse: Kasse, id: number, cfg: BetriebshofConfig): number | null {
   const i = hof.bauteile.findIndex((b) => b.id === id);
   if (i < 0) return null;
   const [b] = hof.bauteile.splice(i, 1);
-  const erstattung = umbauEur(b, null, cfg).erstattungEur;
+  const erstattung = umbauEur([b], [], cfg).erstattungEur;
   kasse.kontostandEur = cent(kasse.kontostandEur + erstattung);
   return erstattung;
 }
 
 const leistungOk = (kw: unknown, grenzen: { min: number; max: number }): kw is number => typeof kw === "number" && kw >= grenzen.min && kw <= grenzen.max;
 
-/** Baut eine Ladestation in einen Stellplatz ein und bucht sie ab. Der Bus darauf bleibt stehen. */
+/** Platz für eine Ladestation: ein einzelner Stellplatz (Bauteil-Id) oder ein Platz einer Stellplatzfläche (seine Nordwestecke). */
+export type StationsOrt = number | { x: number; y: number };
+
+/** Teil einer Stellplatzfläche, in dem die Nordwestecke eines Platzes liegt. */
+export const flaechenTeilAn = (hof: Betriebshof, x: number, y: number): Bauteil | undefined =>
+  hof.bauteile.find((b) => b.typ === "stellflaeche" && x > b.x - 1e-6 && x < b.x + b.b - 1e-6 && y > b.y - 1e-6 && y < b.y + b.t - 1e-6);
+
+/** Bauteil am Ort und auf der Fläche die Station darauf. */
+function stationsStelle(hof: Betriebshof, ort: StationsOrt): { teil?: Bauteil; station?: Ladestation } {
+  if (typeof ort === "number") return { teil: hof.bauteile.find((b) => b.id === ort && b.typ !== "stellflaeche") };
+  const teil = flaechenTeilAn(hof, ort.x, ort.y);
+  return { teil, station: teil?.stationen?.find((s) => Math.abs(s.x - ort.x) < 1e-6 && Math.abs(s.y - ort.y) < 1e-6) };
+}
+
+/** Setzt die Liste eines Teils, nach Id geordnet; ohne Stationen fehlt das Feld. */
+export function setzeStationen(b: Bauteil, stationen: readonly Ladestation[]): void {
+  if (stationen.length) b.stationen = [...stationen].sort((p, q) => p.id - q.id);
+  else delete b.stationen;
+}
+
+/**
+ * Baut eine Ladestation ein und bucht sie ab. Der Bus darauf bleibt stehen. Dass es den Platz einer Fläche im Muster gibt,
+ * prüft der Aufrufer (`planBaueLadestation`). `wie`: Leistung, und die Id, wenn eine gekaufte Station zurückkommt.
+ */
 export function baueLadestation(
-  hof: Betriebshof, kasse: Kasse, id: number, cfg: BetriebshofConfig, kw = cfg.ladeleistungKw.standard,
+  hof: Betriebshof, kasse: Kasse, ort: StationsOrt, cfg: BetriebshofConfig, wie: { kw?: number; id?: number } = {},
 ): { ok: true; kostenEur: number } | { ok: false; fehler: "unbekannt" | "vorhanden" | "geldFehlt" } {
-  const b = hof.bauteile.find((x) => x.id === id);
-  if (!b || b.typ !== "stellplatz") return { ok: false, fehler: "unbekannt" };
-  if (ladestationen(b)) return { ok: false, fehler: "vorhanden" };
-  const kostenEur = umbauEur(b, { ...b, ladeleistungKw: kw }, cfg).neuEur;
+  const { teil: b, station } = stationsStelle(hof, ort), kw = wie.kw ?? cfg.ladeleistungKw.standard;
+  if (!b || !(b.typ === "stellplatz" || b.typ === "stellflaeche")) return { ok: false, fehler: "unbekannt" };
+  if (station || hatStation(b)) return { ok: false, fehler: "vorhanden" };
+  const danach: Bauteil = { ...b };
+  if (typeof ort === "number") danach.ladeleistungKw = kw;
+  else setzeStationen(danach, [...(b.stationen ?? []), { id: wie.id ?? hof.naechsteId, x: ort.x, y: ort.y, ladeleistungKw: kw }]);
+  const kostenEur = umbauEur([b], [danach], cfg).neuEur;
   if (kasse.kontostandEur < kostenEur) return { ok: false, fehler: "geldFehlt" };
-  b.ladeleistungKw = kw;
+  if (typeof ort !== "number" && wie.id === undefined) hof.naechsteId++;
+  Object.assign(b, danach);
   kasse.kontostandEur = cent(kasse.kontostandEur - kostenEur);
   return { ok: true, kostenEur };
 }
 
-/** Baut die Ladestation eines Stellplatzes aus und erstattet einen Teil ihrer Kosten; null, wenn er keine hat. */
-export function baueLadestationAus(hof: Betriebshof, kasse: Kasse, id: number, cfg: BetriebshofConfig): number | null {
-  const b = hof.bauteile.find((x) => x.id === id);
-  if (!b || !ladestationen(b)) return null;
+/** Baut die Ladestation an diesem Platz aus und erstattet einen Teil ihrer Kosten; null, wenn er keine hat. */
+export function baueLadestationAus(hof: Betriebshof, kasse: Kasse, ort: StationsOrt, cfg: BetriebshofConfig): number | null {
+  const { teil: b, station } = stationsStelle(hof, ort);
+  if (!b || !(station || hatStation(b))) return null;
   const vorher = { ...b };
-  delete b.ladeleistungKw;
-  const erstattung = umbauEur(vorher, b, cfg).erstattungEur;
+  if (station) setzeStationen(b, b.stationen!.filter((s) => s !== station));
+  else delete b.ladeleistungKw;
+  const erstattung = umbauEur([vorher], [b], cfg).erstattungEur;
   kasse.kontostandEur = cent(kasse.kontostandEur + erstattung);
   return erstattung;
 }
 
 /** Leistung eines Ladeplatzes oder einer Ladestation einstellen. Wirkt nur auf die Ladedauer. */
-export function setzeLadeleistung(hof: Betriebshof, id: number, kw: number, cfg: BetriebshofConfig): boolean {
-  const b = hof.bauteile.find((x) => x.id === id);
-  if (!b || !(b.typ === "ladeplatz" || ladestationen(b)) || !leistungOk(kw, cfg.ladeleistungKw)) return false;
-  b.ladeleistungKw = Math.round(kw);
+export function setzeLadeleistung(hof: Betriebshof, ort: StationsOrt, kw: number, cfg: BetriebshofConfig): boolean {
+  const { teil: b, station } = stationsStelle(hof, ort);
+  if (!b || !(station || b.typ === "ladeplatz" || hatStation(b)) || !leistungOk(kw, cfg.ladeleistungKw)) return false;
+  (station ?? b).ladeleistungKw = Math.round(kw);
   return true;
 }
 
-export type ZukaufFehler = "ungueltig" | "zuGross" | "seitenverhaeltnis" | "geldFehlt";
+export type ZukaufFehler = "ungueltig" | "zuGross" | "seitenverhaeltnis" | "geldFehlt" | "ladestation";
 
 /** Hält das Rechteck das höchste Seitenverhältnis ein (lange Seite höchstens max mal die kurze)? */
 export function seitenverhaeltnisOk(r: { b: number; t: number }, max: number): boolean {
@@ -338,6 +381,15 @@ export function ladeHof(json: string | unknown): Betriebshof {
     if (BUSPLATZ.includes(b.typ) && b.ladeleistungKw !== undefined && !leistungOk(b.ladeleistungKw, config.betriebshof.ladeleistungKw)) throw new HofLadeFehler(`Ladeleistung ungültig: ${JSON.stringify(b)}`);
     ids.add(b.id);
   }
+  // Ladestationen auf Flächen: eigene Id, Ecke im Teil, jede Lage nur einmal. Ob es den Platz im Muster gibt, hält der
+  // Schutz nach dem Laden (`schuetzeNachLaden`), das Muster hängt vom ganzen Hof ab.
+  for (const b of o.bauteile) {
+    if (b.stationen === undefined) continue;
+    const ok = Array.isArray(b.stationen) && b.typ === "stellflaeche" && b.stationen.every((s, i) =>
+      Number.isInteger(s?.id) && !ids.has(s.id) && s.id > 0 && s.id < o.naechsteId && !!ids.add(s.id) && zahl(s.x) && zahl(s.y) && flaechenTeilAn({ ...o, bauteile: [b] }, s.x, s.y) === b &&
+      !b.stationen!.slice(0, i).some((x) => Math.abs(x.x - s.x) < 1e-6 && Math.abs(x.y - s.y) < 1e-6) && leistungOk(s.ladeleistungKw, config.betriebshof.ladeleistungKw));
+    if (!ok) throw new HofLadeFehler(`Ladestation ungültig: ${JSON.stringify(b)}`);
+  }
   return {
     version: 2,
     grundstueck: { standortId: g.standortId, standortName: g.standortName, ursprung: [g.ursprung[0], g.ursprung[1]], flaeche: { ...g.flaeche }, preisEurM2: g.preisEurM2, kaufpreisEur: g.kaufpreisEur },
@@ -345,6 +397,7 @@ export function ladeHof(json: string | unknown): Betriebshof {
       id: b.id, typ: b.typ, x: b.x, y: b.y, b: b.b, t: b.t,
       ...(b.ladeleistungKw !== undefined ? { ladeleistungKw: b.ladeleistungKw } : {}),
       ...(b.typ === "stellflaeche" ? { platzKurzM: b.platzKurzM, platzLangM: b.platzLangM, aufstellung: b.aufstellung } : {}),
+      ...(b.stationen?.length ? { stationen: b.stationen.map((s) => ({ id: s.id, x: s.x, y: s.y, ladeleistungKw: s.ladeleistungKw })) } : {}),
       ...(b.eigenstaendig ? { eigenstaendig: true } : {}),
       ...(b.typ === "stellflaeche" && b.reihenFest ? { reihenFest: b.reihenFest } : {}),
     })),

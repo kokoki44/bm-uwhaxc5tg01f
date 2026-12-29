@@ -1,6 +1,6 @@
 import type { BetriebshofConfig } from "../config";
 import type { HofAnalyse } from "./analyse";
-import { BEFAHRBAR, BUSANLAGE, BUSPLATZ, ladestationen, type Bauteil, type Betriebshof } from "./hof";
+import { BEFAHRBAR, BUSANLAGE, BUSPLATZ, hatStation, type Bauteil, type Betriebshof } from "./hof";
 import { seitenTiefe } from "./rechteck";
 
 /** Weg eines Busses vom Tor zu einem Bauteil, auf dem 1-m-Raster über Tor und Fahrwege. */
@@ -17,7 +17,7 @@ export interface HofPauschal {
   zurWerkstattS: number | null;
   zurWaschanlageS: number | null;
   zurTankstelleS: number | null;
-  /** Ladeplätze und Stellplätze mit Ladestation. */
+  /** Ladeplätze, Stellplätze und Flächenplätze mit Ladestation. */
   zumLadeplatzS: number | null;
 }
 
@@ -237,7 +237,7 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
       zurWerkstattS: mittel(["werkstatt"]),
       zurWaschanlageS: mittel(["waschanlage"]),
       zurTankstelleS: mittel(["tankstelle"]),
-      zumLadeplatzS: mittel(["ladeplatz"], [], (b) => ladestationen(b) > 0),
+      zumLadeplatzS: mittel(["ladeplatz"], [...a.flaechen.values()].flatMap((fl) => [...fl.stationen.keys()].flatMap((nr) => flaechenPlaetze.get(`${fl.id}:${nr}`) ?? [])), hatStation),
     },
   };
 }

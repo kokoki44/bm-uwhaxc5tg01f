@@ -1,13 +1,14 @@
 import type { BetriebshofConfig, GrundstueckConfig } from "../config";
 import {
-  aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, loeseMerkmale, planeAbriss, planeFlaechenAenderung, platzFrei, wendeSchutzAn, zukaufenMitBelegung,
+  aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, loeseMerkmale, ohneStationen, planeAbriss, planeFlaechenAenderung, platzFrei, wendeAbrissAn, zukaufenMitBelegung,
   type Belegung, type Geloest, type PlatzRef, type Schutz,
 } from "./plaetze";
-import { analysiereHof, teilabrissLaesstMindestmass } from "../depot/analyse";
+import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse } from "../depot/analyse";
 import {
-  abreissen, baueLadestation, baueLadestationAus, ladeHof, ladestationen, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type ZukaufFehler,
+  abreissen, baueLadestation, baueLadestationAus, flaechenTeilAn, hatStation, ladeHof, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type Ladestation, type StationsOrt, type ZukaufFehler,
 } from "../depot/hof";
-import { enthaelt, flaecheM2, type Rechteck, type Seite } from "../depot/rechteck";
+import { enthaelt, flaecheM2, ueberlappt, type Rechteck, type Seite } from "../depot/rechteck";
+import { platzAn, type FlaechenPlatz } from "../depot/stellflaeche";
 
 /**
  * Planen im Betriebshof-Editor (A3d-24): Gearbeitet wird an einer Kopie des Hofs, bezahlt einmal beim Kauf. Kosten
@@ -58,6 +59,7 @@ const gleich = (a: unknown, b: unknown): boolean => {
   const p = a as Record<string, unknown>, q = b as Record<string, unknown>;
   return [...new Set([...Object.keys(p), ...Object.keys(q)])].every((k) => gleich(p[k], q[k]));
 };
+const gekaufteStationen = (gebaut: Betriebshof) => new Map(gebaut.bauteile.flatMap((b) => b.stationen ?? []).map((s) => [s.id, s]));
 const gleicheLage = (a: Bauteil, b: Bauteil) => a.typ === b.typ && a.x === b.x && a.y === b.y && a.b === b.b && a.t === b.t;
 
 export function neuerPlan(gebaut: Betriebshof): HofPlan {
@@ -88,13 +90,9 @@ export interface PlanKosten {
 }
 
 export function planKosten(plan: HofPlan, gebaut: Betriebshof, cfg: BetriebshofConfig): PlanKosten {
-  // Auch an einem Teil, das bleibt, kann etwas zu bezahlen sein: ein- oder ausgebaute Ladestationen
-  const vorher = new Map(gebaut.bauteile.map((b) => [b.id, b])), nachher = new Map(plan.hof.bauteile.map((b) => [b.id, b]));
-  const posten = [...new Set([...vorher.keys(), ...nachher.keys()])].map((id) => umbauEur(vorher.get(id) ?? null, nachher.get(id) ?? null, cfg));
-  const neuEur = cent(posten.reduce((s, x) => s + x.neuEur, 0));
+  const { neuEur, erstattungEur } = umbauEur(gebaut.bauteile, plan.hof.bauteile, cfg);
   // Der Kaufpreis des Grundstücks enthält jeden Zukauf schon auf den Cent gerundet
   const zukaufEur = cent(plan.hof.grundstueck.kaufpreisEur - gebaut.grundstueck.kaufpreisEur);
-  const erstattungEur = cent(posten.reduce((s, x) => s + x.erstattungEur, 0));
   return { neuEur, zukaufEur, erstattungEur, summeEur: cent(neuEur + zukaufEur - erstattungEur) };
 }
 
@@ -120,6 +118,9 @@ export function passtZumHof(plan: HofPlan, gebaut: Betriebshof): boolean {
   const soll = (flaecheM2(g.flaeche) - flaecheM2(alt.flaeche)) * alt.preisEurM2;
   if (Math.abs(g.kaufpreisEur - alt.kaufpreisEur - soll) > 0.005 * meter + 1e-4) return false;
   const vorher = new Map(gebaut.bauteile.map((b) => [b.id, b]));
+  // Eine Ladestation mit einer Id von vor dem Plan muss gekauft sein, sonst wäre sie geschenkt
+  const gekauft = gekaufteStationen(gebaut);
+  if (hof.bauteile.some((b) => b.stationen?.some((s) => s.id < basis.naechsteId && !gekauft.has(s.id)))) return false;
   return hof.bauteile.every((b) => {
     const v = vorher.get(b.id);
     return b.id < basis.naechsteId ? !!v && gleicheLage(b, v) : [b.x, b.y, b.b, b.t].every(Number.isInteger);
@@ -211,27 +212,47 @@ export function planBaue(
 
 /**
  * Entfernt ein Teil aus dem Plan. `geplant`: Es war noch nicht gekauft und kostet nichts; sonst nennt `erstattungEur`, was
- * der Abriss beim Kauf bringt. Bedingungen wie beim Abriss bisher (A3-22, A3d-13, A3d-19).
+ * der Abriss beim Kauf bringt, samt der gekauften Ladestationen, die mit abgerissen werden. Bedingungen wie beim Abriss
+ * bisher (A3-22, A3d-13, A3d-19); "ladestation": Auf dem Rest fehlt ein Platz für eine Station (A3d-25).
  */
 export function planReisseAb(
   plan: HofPlan, k: PlanKontext, id: number,
-): ({ ok: true; geplant: boolean; erstattungEur: number; umgesetzt: number } & SchrittFolgen) | { ok: false; fehler: "unbekannt" | "belegterPlatz" | "zuKlein" } {
+): ({ ok: true; geplant: boolean; erstattungEur: number; umgesetzt: number; stationenVerlegt: number; stationenEntfernt: number } & SchrittFolgen) | { ok: false; fehler: "unbekannt" | "belegterPlatz" | "ladestation" | "zuKlein" } {
   const { hof } = plan;
   if (!hof.bauteile.some((b) => b.id === id)) return { ok: false, fehler: "unbekannt" };
   const belegt = geplanteBelegung(plan, k);
   const abriss = planeAbriss(hof, id, belegt, k.ctx);
-  if (!abriss) return { ok: false, fehler: "belegterPlatz" };
+  if (!abriss) return { ok: false, fehler: planeAbriss(ohneStationen(hof), id, belegt, k.ctx) ? "ladestation" : "belegterPlatz" };
   if (!teilabrissLaesstMindestmass(hof, id, k.ctx)) return { ok: false, fehler: "zuKlein" };
   return schritt(plan, k.ctx.cfg, () => {
     for (const [busId, nach] of abriss.umzug) {
       const von = k.belegung.find((b) => b.busId === busId)!.platz;
       plan.umzuege = [...plan.umzuege.filter((u) => u.busId !== busId), { busId, von: { ...von }, nach: { ...nach } }];
     }
-    wendeSchutzAn(hof, abriss);
+    const vorher = planKosten(plan, k.gebaut, k.ctx.cfg).erstattungEur;
+    wendeAbrissAn(hof, id, abriss);
     abreissen(hof, ohneGrenze(), id, k.ctx.cfg);
-    const gebaut = k.gebaut.bauteile.find((b) => b.id === id);
-    return { ok: true, geplant: !gebaut, erstattungEur: gebaut ? umbauEur(gebaut, null, k.ctx.cfg).erstattungEur : 0, umgesetzt: anzahlUmgesetzt(abriss.umzug, belegt), ...loese(plan, k, abriss) };
+    const stationen = [...(abriss.stationen?.values() ?? [])];
+    return {
+      ok: true, geplant: !k.gebaut.bauteile.some((b) => b.id === id), erstattungEur: cent(planKosten(plan, k.gebaut, k.ctx.cfg).erstattungEur - vorher), umgesetzt: anzahlUmgesetzt(abriss.umzug, belegt),
+      stationenVerlegt: stationen.filter((x) => x).length, stationenEntfernt: stationen.filter((x) => !x).length, ...loese(plan, k, abriss),
+    };
   });
+}
+
+/**
+ * Was der Abriss eines Teils beim Kauf bringt, für den Knopf im Editor: die Hälfte des gebauten Teils und jeder gekauften
+ * Ladestation, die jetzt noch auf ihm steht, auch über der Fuge zum Nachbarn.
+ */
+export function abrissErstattungEur(plan: HofPlan, k: PlanKontext, id: number, a: HofAnalyse): number {
+  const b = plan.hof.bauteile.find((x) => x.id === id), v = a.verbundVon.get(id);
+  if (!b || !v) return 0;
+  const gekauft = gekaufteStationen(k.gebaut), fl = a.flaechen.get(v.id);
+  const drauf = !fl ? [] : [...fl.stationen].filter(([nr, s]) => gekauft.has(s.id) && ueberlappt(fl.muster.plaetze[nr - 1], b)).map(([, s]) => s);
+  const teil = k.gebaut.bauteile.some((x) => x.id === id);
+  const stand: Bauteil = { ...b, stationen: drauf };
+  if (hatStation(b) && !mitGekaufter(k, id)) delete stand.ladeleistungKw;
+  return umbauEur([stand], teil ? [] : [{ ...b, stationen: [] }], k.ctx.cfg).erstattungEur;
 }
 
 export function planKaufeZu(plan: HofPlan, k: PlanKontext, s: Seite, m: number): ({ ok: true; kostenEur: number } & SchrittFolgen) | { ok: false; fehler: ZukaufFehler } {
@@ -244,41 +265,86 @@ export function planKaufeZu(plan: HofPlan, k: PlanKontext, s: Seite, m: number):
 /** Platzgröße oder Aufstellung ändern, kostenlos. Vor weniger Plätzen warnt der Editor mit `planeFlaechenAenderung(plan.hof, …)`. */
 export function planAendereFlaeche(
   plan: HofPlan, k: PlanKontext, id: number, wahl: FlaechenWahl,
-): ({ ok: true } & SchrittFolgen) | { ok: false; fehler: "unbekannt" | "belegterPlatz" | "keinPlatz" } {
+): ({ ok: true } & SchrittFolgen) | { ok: false; fehler: "unbekannt" | "belegterPlatz" | "ladestation" | "keinPlatz" } {
   const folge = planeFlaechenAenderung(plan.hof, id, wahl, k.ctx);
   if (!folge) return { ok: false, fehler: "unbekannt" };
   return schritt(plan, k.ctx.cfg, () => {
     const belegt = geplanteBelegung(plan, k);
-    // Wie im Editor: Der Grund "Bus verlöre seinen Platz" geht vor
-    if (folge.gesperrt) return { ok: false, fehler: aendereFlaeche(structuredClone(plan.hof), id, wahl, belegt, k.ctx) ? "keinPlatz" : "belegterPlatz" };
-    return aendereFlaeche(plan.hof, id, wahl, belegt, k.ctx) ? { ok: true, ...loese(plan, k) } : { ok: false, fehler: "belegterPlatz" };
+    // Der Grund "Bus oder Ladestation verlöre den Platz" geht vor
+    if (!aendereFlaeche(structuredClone(plan.hof), id, wahl, belegt, k.ctx)) return { ok: false, fehler: aendereFlaeche(ohneStationen(plan.hof), id, wahl, belegt, k.ctx) ? "ladestation" : "belegterPlatz" };
+    if (folge.gesperrt) return { ok: false, fehler: "keinPlatz" };
+    aendereFlaeche(plan.hof, id, wahl, belegt, k.ctx);
+    return { ok: true, ...loese(plan, k) };
   });
 }
 
-export function planSetzeLadeleistung(plan: HofPlan, k: PlanKontext, id: number, kw: number): boolean {
-  return schritt(plan, k.ctx.cfg, () => setzeLadeleistung(plan.hof, id, kw, k.ctx.cfg));
+export function planSetzeLadeleistung(plan: HofPlan, k: PlanKontext, ort: StationsOrt, kw: number): boolean {
+  return schritt(plan, k.ctx.cfg, () => setzeLadeleistung(plan.hof, ort, kw, k.ctx.cfg));
 }
 
-/** Der Stellplatz im gebauten Hof, wenn er dort schon eine gekaufte Ladestation hat. */
-const mitGekaufter = (k: PlanKontext, id: number) => k.gebaut.bauteile.find((b) => b.id === id && ladestationen(b) > 0);
+/** Der einzelne Stellplatz im gebauten Hof, wenn er dort schon eine gekaufte Ladestation hat. */
+const mitGekaufter = (k: PlanKontext, ort: StationsOrt) => k.gebaut.bauteile.find((b) => b.id === ort && hatStation(b));
 
 /**
- * Plant eine Ladestation am Stellplatz (A3d-25). War der Ausbau einer gekauften geplant, bleibt sie mit ihrer Leistung
- * einfach drin, das kostet nichts.
+ * Gekaufte Stationen, deren Ausbau auf einer Fläche geplant ist, mit dem Platz, an dem der Ausbau sich zurücknehmen lässt:
+ * dort, wo sie zuletzt standen, auch wenn sie im Plan vorher nachgerückt waren. Den Platz nennt der Verlauf; reicht er nicht
+ * so weit zurück, gilt der gebaute Hof. Ist ein Teil unter dem Platz seitdem neu, war es ein Abriss und kein Ausbau.
  */
-export function planBaueLadestation(plan: HofPlan, k: PlanKontext, id: number): { ok: true; kostenEur: number } | { ok: false; fehler: "unbekannt" | "vorhanden" } {
+export function ausgebauteStationen(plan: HofPlan, gebaut: Betriebshof, a: HofAnalyse): { station: Ladestation; platz: FlaechenPlatz }[] {
+  const da = new Set(plan.hof.bauteile.flatMap((b) => b.stationen ?? []).map((s) => s.id));
+  const fehlt = new Map([...gekaufteStationen(gebaut)].filter(([id]) => !da.has(id)));
+  const out: { station: Ladestation; platz: FlaechenPlatz }[] = [], neuere = new Set<number>();
+  const nimm = (id: number, { x, y }: { x: number; y: number }) => {
+    const station = { ...fehlt.get(id)!, x, y }, teil = flaechenTeilAn(plan.hof, x, y);
+    fehlt.delete(id);
+    const platz = teil && platzAn(a.flaechen.get(a.verbundVon.get(teil.id)!.id)!.muster, x, y);
+    if (!platz || plan.hof.bauteile.some((b) => neuere.has(b.id) && ueberlappt(b, platz)) || out.some((p) => p.platz === platz)) return;
+    if (!teil.stationen?.some((s) => Math.abs(s.x - x) < 1e-6 && Math.abs(s.y - y) < 1e-6)) out.push({ station, platz });
+  };
+  for (const s of fehlt.size ? [...plan.schritte].reverse() : []) {
+    for (const [, b] of s.alt) for (const x of b.stationen ?? []) if (fehlt.has(x.id)) nimm(x.id, x);
+    for (const id of s.neu) neuere.add(id);
+  }
+  if (fehlt.size) for (const b of plan.hof.bauteile) if (!gebaut.bauteile.some((x) => x.id === b.id)) neuere.add(b.id);
+  for (const [id, s] of [...fehlt]) nimm(id, s);
+  return out;
+}
+
+/**
+ * Plant eine Ladestation am Stellplatz oder an einem Platz einer Fläche (A3d-25). War dort der Ausbau einer gekauften
+ * geplant, bleibt sie mit ihrer Leistung einfach drin, das kostet nichts.
+ */
+export function planBaueLadestation(plan: HofPlan, k: PlanKontext, ort: StationsOrt): { ok: true; kostenEur: number } | { ok: false; fehler: "unbekannt" | "vorhanden" } {
   return schritt(plan, k.ctx.cfg, () => {
-    const alt = mitGekaufter(k, id), e = baueLadestation(plan.hof, ohneGrenze(), id, k.ctx.cfg, alt?.ladeleistungKw);
+    let alt: { kw?: number; id?: number } | null = null, ziel = ort;
+    if (typeof ort === "number") {
+      const b = mitGekaufter(k, ort);
+      if (b) alt = { kw: b.ladeleistungKw };
+    } else {
+      const a = analysiereHof(plan.hof, k.ctx), teil = flaechenTeilAn(plan.hof, ort.x, ort.y);
+      const platz = teil && platzAn(a.flaechen.get(a.verbundVon.get(teil.id)!.id)!.muster, ort.x, ort.y);
+      if (!platz) return { ok: false, fehler: "unbekannt" };
+      const war = ausgebauteStationen(plan, k.gebaut, a).find((x) => x.platz === platz);
+      if (war) alt = { kw: war.station.ladeleistungKw, id: war.station.id };
+      ziel = war?.station ?? { x: platz.x, y: platz.y };
+    }
+    const e = baueLadestation(plan.hof, ohneGrenze(), ziel, k.ctx.cfg, alt ?? {});
     if (e.ok) return { ok: true, kostenEur: alt ? 0 : e.kostenEur };
     return { ok: false, fehler: e.fehler === "vorhanden" ? "vorhanden" : "unbekannt" };
   });
 }
 
-/** Plant den Ausbau. `geplant`: Die Station war noch nicht gekauft und kostet nichts, sonst nennt `erstattungEur`, was der Ausbau beim Kauf bringt. */
-export function planBaueLadestationAus(plan: HofPlan, k: PlanKontext, id: number): { ok: true; geplant: boolean; erstattungEur: number } | { ok: false; fehler: "unbekannt" } {
+/**
+ * Plant den Ausbau. `geplant`: Die Station war noch nicht gekauft und kostet nichts, sonst nennt `erstattungEur`, was der
+ * Ausbau beim Kauf bringt. Schutzmerkmale, die nur sie brauchte, löst erst der nächste Schritt: Sonst gäbe es ihren Platz
+ * womöglich gleich nicht mehr, und der Ausbau ließe sich dort nicht zurücknehmen.
+ */
+export function planBaueLadestationAus(plan: HofPlan, k: PlanKontext, ort: StationsOrt): { ok: true; geplant: boolean; erstattungEur: number } | { ok: false; fehler: "unbekannt" } {
   return schritt(plan, k.ctx.cfg, () => {
-    const eur = baueLadestationAus(plan.hof, ohneGrenze(), id, k.ctx.cfg), gekauft = !!mitGekaufter(k, id);
-    return eur === null ? { ok: false, fehler: "unbekannt" } : { ok: true, geplant: !gekauft, erstattungEur: gekauft ? eur : 0 };
+    const vorher = planKosten(plan, k.gebaut, k.ctx.cfg).erstattungEur;
+    if (baueLadestationAus(plan.hof, ohneGrenze(), ort, k.ctx.cfg) === null) return { ok: false, fehler: "unbekannt" };
+    const erstattungEur = cent(planKosten(plan, k.gebaut, k.ctx.cfg).erstattungEur - vorher);
+    return { ok: true, geplant: erstattungEur === 0, erstattungEur };
   });
 }
 
