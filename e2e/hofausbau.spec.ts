@@ -153,6 +153,71 @@ test("Alte Fläche mit Plätzen für 12-m-Busse: \"Bisherige Größe\" ist vorau
   expect(fehler).toEqual([]);
 });
 
+test("Belegte Plätze schützen und wieder lösen: Anbau bleibt getrennt, Reihen bleiben; nach dem Umsetzen ändert es der Editor beim Öffnen", async ({ page }, info) => {
+  test.setTimeout(240000);
+  const fehler: string[] = [];
+  page.on("pageerror", (e) => fehler.push(String(e)));
+  await spielMitHofUndBus(page, "Merkmale Test");
+  const meldung = page.getByTestId("editor-meldung"), liste = page.getByTestId("editor-liste");
+  /** Setzt Bus 1 außerhalb des Editors auf den Platz mit diesem Namen um und öffnet den Editor wieder. */
+  const setzeUm = async (platz: RegExp) => {
+    await page.getByTestId("editor-schliessen").click();
+    await page.getByTestId("menu-fahrzeuge").click();
+    const fz = page.getByTestId("fenster-fahrzeuge");
+    if (!(await fz.getByTestId("fahrzeug-umsetzen").isVisible())) await fz.getByTestId("fahrzeug-1").click();
+    const wert = await fz.getByTestId("fahrzeug-umsetzen").locator("option", { hasText: platz }).first().getAttribute("value");
+    await fz.getByTestId("fahrzeug-umsetzen").selectOption(wert!);
+    await expect(fz).toContainText("Umgesetzt auf");
+    await fz.getByTestId("fenster-schliessen").click();
+    await page.getByTestId("menu-betriebshof").click();
+    await expect(page.getByTestId("editor")).toBeVisible();
+  };
+  await page.getByTestId("menu-betriebshof").click();
+  await page.getByTestId("zukauf-seite").selectOption("s");
+  await page.getByTestId("zukauf-meter").fill("60");
+  await page.getByTestId("zukauf-kaufen").click();
+  await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 100");
+  const ostweg = { x: 46, y: 23, b: 4, t: 77 };
+  await baue(page, "fahrweg", ostweg);
+  await baue(page, "stellflaeche", { x: 6, y: 70, b: 40, t: 25 });
+  await expect(meldung).toHaveClass("erfolg");
+  await setzeUm(/Stellplatzfläche .* Platz 1$/);
+  await expect(meldung).toHaveText("");
+
+  // Anbau im Norden: Verschmolzen begännen die Reihen bei y 45, den Platz des Busses gäbe es nicht mehr
+  await baue(page, "stellflaeche", { x: 6, y: 45, b: 40, t: 25 });
+  await expect(meldung).toContainText("Nicht verschmolzen: Sonst würden belegte Plätze ihre Lage ändern");
+  await expect(liste).not.toContainText("Verbund aus 2 Teilen");
+  await expect(page.getByTestId("sum-abstellplaetze")).toContainText("22 auf Stellplatzflächen");
+  // Bus auf einen Stellplatz: Beim Öffnen verschmelzen die Flächen, 3 Reihen zu 11 Plätzen
+  await setzeUm(/^Stellplatz Nr/);
+  await expect(meldung).toHaveText(/^Stellplatzfläche \d+ ist jetzt mit der Nachbarfläche verschmolzen\.$/);
+  await expect(liste).toContainText("Verbund aus 2 Teilen");
+  await expect(page.getByTestId("sum-abstellplaetze")).toContainText("33 auf Stellplatzflächen");
+  await page.screenshot({ path: info.outputPath("geloest.png") });
+
+  // Reihen: Fahrweg im Süden statt im Osten, die Reihen laufen von Nord nach Süd, 2 × 14 Plätze
+  await baue(page, "fahrweg", { x: 0, y: 23, b: 4, t: 77 });
+  await baue(page, "fahrweg", { x: 4, y: 95, b: 42, t: 4 });
+  await page.getByTestId("werkzeug-auswahl").check();
+  await liste.locator("button", { hasText: "Fahrweg" }).nth(1).click();
+  await page.getByTestId("auswahl-abreissen").click();
+  await expect(page.getByTestId("sum-abstellplaetze")).toContainText("28 auf Stellplatzflächen");
+  await setzeUm(/Stellplatzfläche .* Platz 2$/);
+  // Mit dem Fahrweg im Osten wären es gedreht 33 Plätze, der Bus auf Platz 2 hält die Reihen
+  await baue(page, "fahrweg", ostweg);
+  await expect(meldung).toContainText("Die Reihen bleiben, wie sie sind: Sonst würden belegte Plätze ihre Lage ändern.");
+  await expect(page.getByTestId("sum-abstellplaetze")).toContainText("28 auf Stellplatzflächen");
+  await setzeUm(/^Stellplatz Nr/);
+  await expect(meldung).toHaveText(/^Stellplatzfläche \d+: Die Reihen sind neu ausgerichtet, 33 Plätze erreichbar\.$/);
+  await expect(page.getByTestId("sum-abstellplaetze")).toContainText("33 auf Stellplatzflächen");
+  // Noch einmal öffnen: nichts mehr zu melden
+  await page.getByTestId("editor-schliessen").click();
+  await page.getByTestId("menu-betriebshof").click();
+  await expect(meldung).toHaveText("");
+  expect(fehler).toEqual([]);
+});
+
 test("Hofausbau: Stellplatzfläche, Weg zu einem Platz, Verbund, nicht verschmolzen, Umsetzen, Teilabriss", async ({ page }, info) => {
   test.setTimeout(240000);
   const fehler: string[] = [];

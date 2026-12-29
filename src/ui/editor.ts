@@ -6,7 +6,7 @@ import {
 } from "../depot/hof";
 import { kontakt, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, planeAbriss, planeFlaechenAenderung, wendeSchutzAn, type Belegung, type PlatzRef, type Schutz } from "../fleet/plaetze";
+import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, planeAbriss, loeseMerkmale, planeFlaechenAenderung, wendeSchutzAn, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung } from "../depot/stellflaeche";
 import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
@@ -81,6 +81,8 @@ export function oeffneEditor(k: EditorKontext): void {
   let ausgewaehlt: number | null = null;
   /** Gewählter Platz einer Stellplatzfläche, "Verbund-Id:Nummer" (Klick oder Auswahlliste zeigt Weg und Zeit). */
   let ausgewaehlterPlatz: string | null = null;
+  // Busse können seit dem letzten Mal verkauft oder umgesetzt sein: Merkmale lösen, die keinen Platz mehr schützen (A3d-17)
+  const beimOeffnen = loeseMerkmale(hof, k.belegung?.() ?? [], k.ctx);
   let analyse: HofAnalyse = analysiereHof(hof, k.ctx);
   let wege: HofWege = berechneWege(hof, analyse, cfg);
 
@@ -143,9 +145,8 @@ export function oeffneEditor(k: EditorKontext): void {
   zukaufM.addEventListener("input", zukaufInfoSetzen);
   zukaufKnopf.addEventListener("click", () => {
     const e = zukaufen(hof, k.spiel, seiteWahl.value as Seite, Number(zukaufM.value), config.grundstueck);
-    if (e.ok) melde(t("editor.zukaufOk", { kosten: euro(e.kostenEur) }), true);
+    if (e.ok) aenderung(t("editor.zukaufOk", { kosten: euro(e.kostenEur) }));
     else melde(t(`editor.zukaufFehler.${e.fehler}` as TextKey, { max: zahl(config.grundstueck.hoechstflaecheM2), ha: zahl(config.grundstueck.hoechstflaecheM2 / 10000), verhaeltnis: config.grundstueck.maxSeitenverhaeltnis }));
-    if (e.ok) aenderung();
   });
   const zukauf = h("div", { class: "zukauf" }, h("h3", { text: t("editor.zukauf") }), h("div", { class: "zweispaltig" }, h("label", { for: "e-seite", text: t("editor.seite") }), seiteWahl, h("label", { for: "e-zukauf", text: t("editor.meter") }), zukaufM), zukaufInfo, zukaufKnopf);
 
@@ -246,6 +247,15 @@ export function oeffneEditor(k: EditorKontext): void {
     ...(s.fest ? [t("editor.reihenFest")] : []),
   ];
 
+  /** Sichtbare Folgen gelöster Merkmale (A3d-17). */
+  const geloestTexte = (g: Geloest): string[] => [
+    ...g.verschmolzen.map((id) => {
+      const b = hof.bauteile.find((x) => x.id === id)!;
+      return t(b.typ === "stellflaeche" ? "editor.geloest.flaeche" : "editor.geloest.teil", { name: bezeichnung(b) });
+    }),
+    ...g.gedreht.map((id) => t("editor.geloest.reihen", { name: bezeichnung(hof.bauteile.find((x) => x.id === id)!), n: analyse.flaechen.get(id)!.erreichbar })),
+  ];
+
   function versucheBau(r: { x: number; y: number; b: number; t: number }) {
     if (werkzeug === "auswahl") return;
     // Belegte Plätze bleiben: Verschöbe der Bau welche, bleiben Teile eigenständig (A3d-17); unter dem Mindestmaß nur, wenn er verschmilzt (A3d-19)
@@ -255,13 +265,19 @@ export function oeffneEditor(k: EditorKontext): void {
       melde(t(`editor.baufehler.${e.fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang) }));
       return;
     }
-    melde([t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), ...schutzTexte(e)].join(" "), true);
     ausgewaehlt = e.bauteil.id;
-    aenderung();
+    aenderung(t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), e);
   }
 
-  function aenderung() {
+  /**
+   * Nach jeder Änderung am Hof: Merkmale lösen, die keinen Platz mehr schützen, außer den eben gesetzten (`schutz`), neu
+   * rechnen und melden. Die Meldung der Aktion steht zuerst, dahinter Schutz und gelöste Merkmale.
+   */
+  function aenderung(text?: string, schutz: Partial<Schutz> = {}) {
+    const geloest = loeseMerkmale(hof, k.belegung?.() ?? [], k.ctx, new Set([...(schutz.getrennt ?? []), ...(schutz.fest?.keys() ?? [])]));
     analyse = analysiereHof(hof, k.ctx);
+    const texte = [...(text ? [text] : []), ...schutzTexte(schutz), ...geloestTexte(geloest)];
+    if (texte.length) melde(texte.join(" "), true);
     wege = berechneWege(hof, analyse, cfg);
     k.kontoGeaendert();
     zeichne();
@@ -390,10 +406,8 @@ export function oeffneEditor(k: EditorKontext): void {
       const texte = [t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e ?? 0) })];
       const n = anzahlUmgesetzt(plan.umzug, belegt);
       if (n) texte.push(n === 1 ? t("editor.umgesetztEins") : t("editor.umgesetzt", { n }));
-      texte.push(...schutzTexte(plan));
-      melde(texte.join(" "), true);
       ausgewaehlt = null;
-      aenderung();
+      aenderung(texte.join(" "), plan);
     });
     zeilen.push(abriss);
     auswahl.replaceChildren(...zeilen.filter((z): z is Node => !!z));
@@ -431,9 +445,8 @@ export function oeffneEditor(k: EditorKontext): void {
     const neueWahl = (): FlaechenWahl => ({ ...groessen.find((x) => x.wert === neuGroesse.value)!.wahl, aufstellung: neuAufstellung.value as Aufstellung });
     const aendere = () => {
       if (!aendereFlaeche(hof, b.id, neueWahl(), k.belegung?.() ?? [], k.ctx)) return melde(t("editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
-      melde(t("editor.flaeche.geaendert", { name: bezeichnung(b) }), true);
       ausgewaehlterPlatz = null;
-      aenderung();
+      aenderung(t("editor.flaeche.geaendert", { name: bezeichnung(b) }));
     };
     aendern.addEventListener("click", () => {
       const plan = planeFlaechenAenderung(hof, b.id, neueWahl(), k.ctx)!;
@@ -642,6 +655,8 @@ export function oeffneEditor(k: EditorKontext): void {
     zeichne();
   });
 
+  const texte = geloestTexte(beimOeffnen);
+  if (texte.length) melde(texte.join(" "), true);
   zeichne();
   zeigeBaukosten();
   (werkzeuge.querySelector("input") as HTMLInputElement).focus();

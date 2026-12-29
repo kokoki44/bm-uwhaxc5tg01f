@@ -1,5 +1,5 @@
 import type { BetriebshofConfig } from "../config";
-import { analysiereHof, hallenPlaetzeImVerbund, type HofAnalyse } from "../depot/analyse";
+import { analysiereHof, hallenPlaetzeImVerbund, type HofAnalyse, type HofSumme } from "../depot/analyse";
 import {
   bauen, passtBus, platzbedarf, unterMindestmass, type Bauteil, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
   type HofKontext, type Kasse,
@@ -7,7 +7,7 @@ import {
 import type { Rechteck } from "../depot/rechteck";
 import type { Reihen } from "../depot/stellflaeche";
 import { SEITEN, seitenTiefe, ueberlappt } from "../depot/rechteck";
-import type { Verbund } from "../depot/verbund";
+import { bildeVerbuende, type Verbund } from "../depot/verbund";
 
 /**
  * Platz eines Busses im Betriebshof: ein Stellplatz (ein Bus) oder ein Platz in einer Halle. In der Halle ist `id` ein
@@ -156,8 +156,22 @@ function vereint(teile: readonly Schutz[]): Schutz {
   return { getrennt: teile.flatMap((s) => s.getrennt), ...(fest.size ? { fest } : {}) };
 }
 
-/** Auswahlen aus den Kandidaten, die wenigsten Teile zuerst: eins, zwei, alle bis auf eins, alle. */
-function* auswahlen(ids: readonly number[]): Generator<number[]> {
+/** Ein Merkmal, das für sich gelöst werden kann (`loeseMerkmale`). */
+interface Merkmal {
+  feld: "eigenstaendig" | "reihenFest";
+  ids: readonly number[];
+}
+
+/** Das Teil ohne das Merkmal; Teile, die es nicht betrifft, bleiben dasselbe Objekt. */
+function ohneMerkmal(b: Bauteil, m: Merkmal): Bauteil {
+  if (!m.ids.includes(b.id) || !(m.feld in b)) return b;
+  const neu = { ...b };
+  delete neu[m.feld];
+  return neu;
+}
+
+/** Auswahlen aus den Kandidaten, die wenigsten zuerst: eins, zwei, alle bis auf eins, alle. */
+function* auswahlen<T>(ids: readonly T[]): Generator<T[]> {
   const n = ids.length;
   for (const a of ids) yield [a];
   if (n > 2) for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) yield [ids[i], ids[j]];
@@ -243,6 +257,65 @@ export function schuetzeNachLaden(hof: Betriebshof, belegung: Belegung[], ctx: H
   }
   wendeSchutzAn(hof, schutz);
   return schutz.getrennt;
+}
+
+/** Sichtbare Folgen gelöster Merkmale, als Bauteil-Ids für die Meldung im Editor. */
+export interface Geloest {
+  /** Je neu verschmolzenem Verbund ein Teil, möglichst eins, das vorher eigenständig war. */
+  verschmolzen: number[];
+  /** Verbünde, deren Reihen jetzt in der anderen Richtung laufen. */
+  gedreht: number[];
+}
+
+/**
+ * Löst Merkmale (`eigenstaendig`, `reihenFest`), sobald ohne sie kein belegter Platz mehr verschoben würde (A3d-17). Der
+ * Editor ruft das beim Öffnen und nach jeder Änderung auf. Alle Busse, die jetzt einen gültigen Platz haben, behalten ihn.
+ * Kein bestehender Verbund zerfällt (damit bleibt auch das Mindestmaß A3d-19 gewahrt), keine Kapazität sinkt, und es
+ * kommt kein Fehler hinzu; sonst bleibt das Merkmal.
+ * Feste Reihenfolge: je Gruppe sich berührender Teile erst einzelne Merkmale, das jüngste Teil zuerst, dann Paare, dann
+ * alle zusammen, weil manche nur gemeinsam wegfallen können (vier Flächen im Quadrat). Festgehaltene Reihen eines
+ * Verbunds zählen als ein Merkmal. Merkmale an Teilen aus `behalten` (im selben Schritt gesetzt) bleiben.
+ */
+export function loeseMerkmale(hof: Betriebshof, belegung: Belegung[], ctx: HofKontext, behalten: ReadonlySet<number> = new Set()): Geloest {
+  const traegt = (b: Bauteil) => b.eigenstaendig || b.reihenFest;
+  if (!hof.bauteile.some(traegt)) return { verschmolzen: [], gedreht: [] };
+  const vorher = analysiereHof(hof, ctx);
+  const gueltige = belegung.filter((b) => platzFrei(hof, vorher, belegung, b.mass, b.platz, ctx.cfg, b.busId));
+  let stand = hof, a = vorher;
+  const versuche = (ohne: Merkmal[]): boolean => {
+    const probe = { ...stand, bauteile: stand.bauteile.map((b) => ohne.reduce(ohneMerkmal, b)) };
+    const n = analysiereHof(probe, ctx);
+    const ok =
+      a.verbuende.every((v) => v.teile.every((id) => n.verbundVon.get(id) === n.verbundVon.get(v.id))) &&
+      (Object.keys(a.summe) as (keyof HofSumme)[]).every((k) => n.summe[k] >= a.summe[k] - 1e-9) &&
+      n.fehler.length <= a.fehler.length &&
+      gueltige.every((b) => platzFrei(probe, n, belegung, b.mass, b.platz, ctx.cfg, b.busId));
+    if (ok) (stand = probe), (a = n);
+    return ok;
+  };
+  // Gruppen nur nach Berührung, ohne Rücksicht auf Merkmale und Einstellungen: Nur darin beeinflussen sie sich
+  for (const { teile } of bildeVerbuende(hof.bauteile, ctx.cfg).verbuende) {
+    const merkmale = (): Merkmal[] => {
+      const traeger = stand.bauteile.filter((b) => teile.includes(b.id) && traegt(b)).sort((p, q) => q.id - p.id);
+      const verbuende = [...new Set(traeger.filter((b) => b.reihenFest).map((b) => a.verbundVon.get(b.id)!))];
+      return [
+        ...traeger.filter((b) => b.eigenstaendig).map((b): Merkmal => ({ feld: "eigenstaendig", ids: [b.id] })),
+        ...verbuende.map((v): Merkmal => ({ feld: "reihenFest", ids: v.teile })),
+      ].filter((m) => !m.ids.some((id) => behalten.has(id)));
+    };
+    // Nach jedem Erfolg von vorn: Ein gelöstes Merkmal kann das nächste möglich machen
+    for (let weiter = true; weiter; ) {
+      weiter = false;
+      for (const ohne of auswahlen(merkmale())) if ((weiter = versuche(ohne))) break;
+    }
+  }
+  const warEigenstaendig = new Set(hof.bauteile.filter((b) => b.eigenstaendig).map((b) => b.id));
+  hof.bauteile = stand.bauteile;
+  const gleicheTeile = (v: Verbund) => vorher.verbundVon.get(v.id)!.teile.join() === v.teile.join();
+  return {
+    verschmolzen: a.verbuende.filter((v) => !gleicheTeile(v)).map((v) => v.teile.filter((id) => warEigenstaendig.has(id)).pop() ?? v.teile[v.teile.length - 1]),
+    gedreht: a.verbuende.filter((v) => gleicheTeile(v) && vorher.flaechen.get(v.id)?.reihen !== a.flaechen.get(v.id)?.reihen).map((v) => v.id),
+  };
 }
 
 /**

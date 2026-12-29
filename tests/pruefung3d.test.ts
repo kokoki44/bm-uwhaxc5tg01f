@@ -5,7 +5,7 @@ import { abreissen, bauen, busMasseAusKatalog, groessterJeBauart, ladeHof, laeng
 import type { Rechteck } from "../src/depot/rechteck";
 import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, wendeSchutzAn, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, loeseMerkmale, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, wendeSchutzAn, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -744,6 +744,172 @@ describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach 
     }
     // Die Probe trifft beide Fälle
     expect([fest > 0, gedreht > 0]).toEqual([true, true]);
+  });
+
+  describe("Merkmale lösen, sobald kein belegter Platz mehr verschoben würde (A3d-17)", () => {
+    const nichts = { verschmolzen: [], gedreht: [] };
+    const merkmale = (h: Betriebshof) => h.bauteile.filter((b) => b.eigenstaendig || b.reihenFest).map((b) => b.id);
+    /** Zwei Flächen 30 × 40 nebeneinander mit Fahrweg im Westen, die zweite eigenständig. */
+    function getrennte() {
+      const { h, k, f: [a, b] } = anlage(nebeneinander, { w: true, s: true });
+      b.eigenstaendig = true;
+      expect(ergebnis(h)).toEqual([[1, 1], 22]);
+      return { h, k, a, b };
+    }
+
+    it("Bus auf einem Platz, der verschoben würde: Das Merkmal bleibt, der Hof ist unverändert", () => {
+      const { h, a } = getrennte();
+      const vorher = structuredClone(h);
+      // a allein hat Plätze alle 3,45 m nach Süden; verschmolzen (Reihen von West nach Ost) gibt es (20, 13,45) nicht
+      expect(loeseMerkmale(h, [bus(1, 20, 13.45, a.id)], ctx)).toEqual(nichts);
+      expect(h).toEqual(vorher);
+    });
+
+    it("ohne Bus oder mit einem Bus, dessen Platz bleibt: ein Verbund mit 34 Plätzen; ein zweites Mal ändert nichts", () => {
+      for (const ecke of [false, true]) {
+        const { h, a, b } = getrennte();
+        const belegt = ecke ? [bus(1, 20, 10, a.id)] : [];
+        expect(alleDa(h, belegt)).toBe(true);
+        expect(loeseMerkmale(h, belegt, ctx)).toEqual({ verschmolzen: [b.id], gedreht: [] });
+        expect([ergebnis(h), alleDa(h, belegt), merkmale(h)]).toEqual([[[2], 34], true, []]);
+        expect(h.bauteile.some((x) => "eigenstaendig" in x)).toBe(false);
+        const danach = structuredClone(h);
+        expect(loeseMerkmale(h, belegt, ctx)).toEqual(nichts);
+        expect(h).toEqual(danach);
+      }
+    });
+
+    it("festgehaltene Reihen: bleiben mit Bus, drehen sich ohne ihn von 46 auf 55 Plätze", () => {
+      const { h, k, f: [a, b] } = anlage(uebereinander(2), { n: true });
+      const belegt = [bus(1, 20, 13.45, a.id)];
+      baueMitBelegung(h, k, "fahrweg", WEST, belegt, ctx);
+      const vorher = structuredClone(h);
+      expect(loeseMerkmale(h, belegt, ctx)).toEqual(nichts);
+      expect(h).toEqual(vorher);
+      expect(merkmale(h)).toEqual([a.id, b.id]);
+      expect(loeseMerkmale(h, [], ctx)).toEqual({ verschmolzen: [], gedreht: [a.id] });
+      expect([ergebnis(h), merkmale(h)]).toEqual([[[2], 55], []]);
+      expect(loeseMerkmale(h, [], ctx)).toEqual(nichts);
+    });
+
+    it("ein wirkungsloses Merkmal fällt still weg", () => {
+      const { h, f: [a, b] } = anlage([uebereinander(1)[0], { x: 20, y: 60, b: 40, t: 40 }], { w: true });
+      a.eigenstaendig = true;
+      b.reihenFest = "y";
+      expect(loeseMerkmale(h, [bus(1, 20, 27, a.id)], ctx)).toEqual(nichts);
+      expect(merkmale(h)).toEqual([]);
+    });
+
+    it("im selben Schritt gesetzte Merkmale bleiben", () => {
+      const { h, b } = getrennte();
+      expect(loeseMerkmale(h, [], ctx, new Set([b.id]))).toEqual(nichts);
+      expect(merkmale(h)).toEqual([b.id]);
+    });
+
+    it("zwei Merkmale, die nur gemeinsam wegfallen können: aus vier Flächen wird eine", () => {
+      // Oben zwei verschmolzene Teile, unten zwei eigenständige. Fiele nur eins weg, ergäbe sich ein L, und oben zerfiele
+      const teile = [0, 1, 2, 3].map((i) => ({ x: 20 + 30 * (i % 2), y: 10 + 40 * Math.floor(i / 2), b: 30, t: 40 }));
+      const { h, f } = anlage(teile, { w: true, n: true });
+      f[2].eigenstaendig = f[3].eigenstaendig = true;
+      const vorher = analysiereHof(h, ctx).summe.flaechenplaetze;
+      expect(ergebnis(h)[0]).toEqual([2, 1, 1]);
+      expect(loeseMerkmale(h, [], ctx)).toEqual({ verschmolzen: [f[3].id], gedreht: [] });
+      expect(ergebnis(h)[0]).toEqual([4]);
+      expect(analysiereHof(h, ctx).summe.flaechenplaetze).toBeGreaterThanOrEqual(vorher);
+    });
+
+    it("das Lösen zerlegt keine verschmolzene Fläche und senkt die Zahl der erreichbaren Plätze nicht", () => {
+      // L-Form: Ohne das Merkmal am dritten Teil zerfielen die beiden anderen, 44 statt 55 erreichbare Plätze
+      const { h, f: [, , c] } = anlage([...uebereinander(2), { x: 60, y: 10, b: 20, t: 40 }], { w: true });
+      c.eigenstaendig = true;
+      expect(ergebnis(h)).toEqual([[2, 1], 55]);
+      expect(loeseMerkmale(h, [], ctx)).toEqual(nichts);
+      expect([ergebnis(h), merkmale(h)]).toEqual([[[2, 1], 55], [c.id]]);
+    });
+
+    it("ein Bus ohne gültigen Platz blockiert das Lösen nicht, und sein Platzbezug bleibt", () => {
+      const { h, a, b } = getrennte();
+      const verloren = bus(1, 21, 11, a.id);
+      expect(loeseMerkmale(h, [verloren], ctx)).toEqual({ verschmolzen: [b.id], gedreht: [] });
+      expect(verloren).toEqual(bus(1, 21, 11, a.id));
+    });
+
+    it("andere Typen: Halle und Werkstatt verschmelzen wieder, wenn alle Busse in den Hallen Platz behalten", () => {
+      const bau = () => {
+        const h = hof(), k = kasse();
+        baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
+        baue(h, k, "fahrweg", { x: 4, y: 40, b: 196, t: 7 });
+        const h1 = baue(h, k, "halle", { x: 10, y: 20, b: 8, t: 20 }), h2 = baue(h, k, "halle", { x: 18, y: 20, b: 8, t: 20 });
+        const w1 = baue(h, k, "werkstatt", { x: 60, y: 25, b: 8, t: 15 }), w2 = baue(h, k, "werkstatt", { x: 68, y: 25, b: 7, t: 15 });
+        h2.eigenstaendig = w2.eigenstaendig = true;
+        return { h, h1, h2, w1, w2 };
+      };
+      const inHalle = (busId: number, id: number, mass: BusMass): Belegung => ({ busId, platz: { art: "halle", id }, mass });
+      const BREIT: BusMass = { laengeM: 12, breiteM: 3.1, bauart: "Solo" }; // nur für die Rechnung: 4,0 m je Platz
+      // Einzeln je 2 Plätze, zusammen 16 m Tor: 4 Plätze für Solobusse. Mit einem 12-m-Bus je Halle passt alles
+      const { h, h1, h2, w1, w2 } = bau();
+      const vorher = analysiereHof(h, ctx).summe;
+      const belegt = [inHalle(1, h1.id, SOLO), inHalle(2, h1.id, SOLO), inHalle(3, h2.id, SOLO), inHalle(4, h2.id, SOLO)];
+      expect(alleDa(h, belegt)).toBe(true);
+      expect(loeseMerkmale(h, belegt, ctx)).toEqual({ verschmolzen: [h2.id, w2.id], gedreht: [] });
+      const an = analysiereHof(h, ctx);
+      expect([an.verbundVon.get(h1.id)!.teile, an.verbundVon.get(w1.id)!.teile]).toEqual([[h1.id, h2.id], [w1.id, w2.id]]);
+      expect(alleDa(h, belegt)).toBe(true);
+      expect(an.summe.werkstattArbeitsplaetze).toBeGreaterThan(vorher.werkstattArbeitsplaetze);
+      expect(an.summe.hallenplaetze).toBeGreaterThanOrEqual(vorher.hallenplaetze);
+      // Kleine Busse in der einen, breite in der anderen Halle: Zusammen zählt der breiteste, dann reicht es nicht mehr
+      const z = bau();
+      const gemischt = [...[1, 2, 3, 4].map((i) => inHalle(i, z.h1.id, { ...MINI, breiteM: 1.1 })), inHalle(5, z.h2.id, BREIT)];
+      expect(alleDa(z.h, gemischt)).toBe(true);
+      expect(loeseMerkmale(z.h, gemischt, ctx)).toEqual({ verschmolzen: [z.w2.id], gedreht: [] });
+      expect(merkmale(z.h)).toEqual([z.h2.id]);
+      expect(alleDa(z.h, gemischt)).toBe(true);
+    });
+
+    it("Zufallsprobe: Setzen und Lösen pendeln nicht, kein Bus verliert seinen Platz, keine Fläche zerfällt", () => {
+      let s = 5;
+      const z = (n: number) => {
+        s = (s + 0x6d2b79f5) | 0;
+        let x = Math.imul(s ^ (s >>> 15), 1 | s);
+        x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+        return ((x ^ (x >>> 14)) >>> 0) % n;
+      };
+      let gesetzt = 0, geloest = 0;
+      for (let i = 0; i < 30; i++) {
+        const [B, T] = [22 + z(20), 22 + z(20)];
+        const teil = (j: number): Rechteck => ({ x: 20 + B * (j % 2), y: 10 + T * Math.floor(j / 2), b: B, t: T });
+        const { h, k } = anlage([teil(2)], { w: z(3) > 0, n: z(2) > 0 });
+        const frei = () => freiePlaetze(h, analysiereHof(h, ctx), [], SOLO, cfg);
+        const f = frei();
+        const belegt = f.length ? [{ busId: 1, platz: f[z(f.length)].platz, mass: SOLO }] : [];
+        for (const j of [0, 3, 1]) {
+          const e = baueMitBelegung(h, k, "stellflaeche", teil(j), belegt, ctx, SOLO_PLATZ);
+          if (!e.ok) continue;
+          if (e.getrennt!.length || e.fest) gesetzt++;
+          loeseMerkmale(h, belegt, ctx, new Set([...e.getrennt!, ...(e.fest?.keys() ?? [])]));
+          expect(alleDa(h, belegt)).toBe(true);
+        }
+        // Ohne den Bus fallen die Merkmale weg, soweit nichts zerfällt; Wiederholen und Laden ändern danach nichts mehr
+        const vorher = analysiereHof(h, ctx);
+        const g = loeseMerkmale(h, [], ctx);
+        geloest += g.verschmolzen.length + g.gedreht.length;
+        const nachher = analysiereHof(h, ctx);
+        expect(nachher.summe.flaechenplaetze).toBeGreaterThanOrEqual(vorher.summe.flaechenplaetze);
+        for (const v of vorher.verbuende) expect(v.teile.every((id) => nachher.verbundVon.get(id) === nachher.verbundVon.get(v.id))).toBe(true);
+        const danach = structuredClone(h);
+        const platz = frei()[0];
+        schuetzeNachLaden(h, platz ? [{ busId: 1, platz: platz.platz, mass: SOLO }] : [], ctx);
+        expect(loeseMerkmale(h, [], ctx)).toEqual(nichts);
+        expect(h).toEqual(danach);
+      }
+      expect([gesetzt > 0, geloest > 0]).toEqual([true, true]);
+    });
+
+    it("Texte der Meldungen", () => {
+      expect(t("editor.geloest.flaeche", { name: "Stellplatzfläche Nr. 5" })).toBe("Stellplatzfläche Nr. 5 ist jetzt mit der Nachbarfläche verschmolzen.");
+      expect(t("editor.geloest.teil", { name: "Halle Nr. 5" })).toBe("Halle Nr. 5 ist jetzt mit dem Nachbarteil verschmolzen.");
+      expect(t("editor.geloest.reihen", { name: "Stellplatzfläche Nr. 5", n: 55 })).toBe("Stellplatzfläche Nr. 5: Die Reihen sind neu ausgerichtet, 55 Plätze erreichbar.");
+    });
   });
 
   it("Texte: Form nennt auch die erreichbaren Plätze, festgehaltene Reihen haben einen eigenen Text", () => {
