@@ -211,6 +211,7 @@
   "editor.gebaut": "{name} geplant für {kosten}.",
   "editor.baufehler.ungueltigeMasse": "Lage und Maße bitte in ganzen Metern, Breite und Tiefe größer als 0.",
   "editor.baufehler.zuKlein": "Zu klein. Mindestmaß: {kurz} × {lang} m.",
+  "editor.baufehler.restZuKlein": "Hier lässt sich das nicht bauen: Danach stünde ein bestehendes Teil allein, das kleiner als das Mindestmaß ist. Bitte zuerst dieses Teil abreißen oder an anderer Stelle oder in anderer Größe bauen.",
   "editor.baufehler.zuKleinGasse": "Zu klein. Mindestmaß: {kurz} × {lang} m. Mit der Fläche daneben verschmilzt dieses Teil nicht, weil deren Fahrgassen eine andere Breite haben. Bitte zuerst jene Fläche auswählen und \"Ändern und Fahrgassen auf {gasse} m umstellen\" wählen.",
   "editor.baufehler.tiefe": "Die Tiefe {tiefe} m passt nicht. Passend sind {eine} m für eine Reihe oder {zwei} m für zwei Reihen.",
   "editor.baufehler.tiefeInBreite": "Die Reihen laufen hier von Nord nach Süd, ihre Tiefe steht im Feld Breite. Die Tiefe {tiefe} m passt nicht. Passend sind {eine} m für eine Reihe oder {zwei} m für zwei Reihen.",

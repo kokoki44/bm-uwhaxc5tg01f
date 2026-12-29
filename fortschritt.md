@@ -290,6 +290,7 @@ Nach Kokos freigegebenem Plan vom 29.12.2026, je Schritt ein Commit mit Tests:
 10. Stellplatzfläche ohne Weg, Rechenkern (A3d-28): eine Reihe oder zwei Reihen Rücken an Rücken ohne Fahrgasse, nur in passenden Tiefen (Standardplatz 15 oder 30 m). Ein Platz zählt, sobald seine ganze Stirnseite an Tor oder Fahrweg liegt. Kaufen geht auch vor dem Fahrweg, mit Warnung. Solche Flächen verschmelzen nie.
 11. Stellplatzfläche ohne Weg im Editor (A3d-28): Auswahl "mit Weg" oder "ohne Weg" vor dem Ziehen und bei "Bauen mit Eingabe". Beim Ziehen rastet die Tiefe auf eine oder zwei Reihen ein, die Anfangsecke bleibt stehen. Eine unpassende Tiefe bei der Eingabe wird mit den passenden Werten abgelehnt. Nicht erreichbare Plätze sind blasser, dazu steht "11 von 22 Plätzen erreichbar".
 12. Anschluss über eine Fläche (A3d-29): Fahrwege, Hallen und Stellplätze hinter einer Stellplatzfläche sind über deren Fahrgasse mit dem Tor verbunden. Eine Gasse am Rand der Fläche ist auch an ihrer Längsseite offen, auch über einen ungenutzten Streifen. Grenzt ein Fahrweg nur an Stellplätze, nennt der Editor diesen Grund. Beim Ändern einer Fläche warnt er, wenn dahinter Plätze ihre Zufahrt verlieren. Bestehende Höfe behalten alle Plätze. Die Wege werden auf Höfen mit vielen Flächen deutlich schneller berechnet.
+   Zusatz zu 6: Auch ein Bau ist gesperrt, wenn danach ein Teil unter dem Mindestmaß allein übrig bliebe, das vorher zu einem Verbund gehörte (A3d-19), mit eigenem Grund und vor jeder Rückfrage.
 
 ## Merkposten für spätere Etappen
 

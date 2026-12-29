@@ -221,8 +221,8 @@ export function neuerHof(g: Grundstueck): Betriebshof {
   return { version: 2, grundstueck: g, bauteile: [], naechsteId: 1 };
 }
 
-/** "zuKleinGasse": zu klein, und mit der Fläche daneben verschmilzt das Teil nur wegen verschieden breiter Fahrgassen nicht (A3d-27). "tiefe": keine der Tiefen für eine Fläche ohne Weg (`tiefenOhneWeg`, A3d-28). */
-export type BauFehler = "ungueltigeMasse" | "zuKlein" | "zuKleinGasse" | "tiefe" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz" | "ladestation";
+/** "restZuKlein": ein bestehendes Teil unter dem Mindestmaß stünde danach allein (A3d-19). "zuKleinGasse": zu klein, und mit der Fläche daneben verschmilzt das Teil nur wegen verschieden breiter Fahrgassen nicht (A3d-27). "tiefe": keine der Tiefen für eine Fläche ohne Weg (`tiefenOhneWeg`, A3d-28). */
+export type BauFehler = "ungueltigeMasse" | "zuKlein" | "zuKleinGasse" | "restZuKlein" | "tiefe" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz" | "ladestation";
 
 /** Prüft, ob ein Bauteil an dieser Stelle gebaut werden darf (ohne Geld). */
 export function pruefeLage(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, ohneId?: number): BauFehler | null {

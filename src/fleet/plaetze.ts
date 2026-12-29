@@ -534,13 +534,27 @@ export function loeseMerkmale(hof: Betriebshof, busse: Belegung[], ctx: HofKonte
 }
 
 /**
+ * Steht nach einem Bau ein Teil unter dem Mindestmaß allein (oder ein zu kleiner Rest), das vorher in einem ausreichend
+ * großen Verbund war (A3d-19)? Stand es schon vorher zu klein allein, zählt es nicht.
+ */
+function lasstZuKleinesTeil(vorher: Betriebshof, nachher: Betriebshof, ctx: HofKontext): boolean {
+  if (!vorher.bauteile.some((b) => unterMindestmass(b.typ, b, ctx))) return false;
+  const a = analysierePlaetze(vorher, ctx), n = analysierePlaetze(nachher, ctx);
+  const passt = (h: Betriebshof, v: Verbund) => mindestmassImVerbund(v.typ, v.teile.map((id) => h.bauteile.find((b) => b.id === id)!), ctx);
+  return vorher.bauteile.some((b) => {
+    const alt = a.verbundVon.get(b.id), neu = n.verbundVon.get(b.id);
+    return !!alt && !!neu && alt.teile.length > 1 && !passt(nachher, neu) && passt(vorher, alt);
+  });
+}
+
+/**
  * Bauen im Editor mit Schutz der belegten Plätze (A3d-17), für jeden Bauteiltyp: Auch ein Fahrweg kann Flächen
  * verschmelzen lassen oder ihre Reihen drehen. Verlöre ein Bus seinen Platz, schützt `schuetzeBelegte`; hilft das nicht,
  * wird nicht gebaut. Ist ein Platz schon vorher nicht erreichbar (nach einem Zukauf, vor dem neuen Tor), soll es ihn danach
  * noch geben, das sperrt den Bau aber nicht. Busse ohne Platz im Muster zählen nicht. Ein Teil unter dem Mindestmaß
  * wird nur gebaut, wenn es tatsächlich mit einem Nachbarn verschmilzt (A3d-19; Regression Prüfung 3d, B4); hindert es nur
- * die Gassenbreite des Nachbarn, ist das der Grund (A3d-27). Geprüft wird
- * an einer Kopie des Hofs; erst dann wird gebaut und abgebucht. `getrennt` und `fest` nennen die neuen Merkmale.
+ * die Gassenbreite des Nachbarn, ist das der Grund (A3d-27). Auch ein bestehendes Teil darf durch den Bau nicht zu klein
+ * allein übrig bleiben ("restZuKlein"). Geprüft wird an einer Kopie des Hofs; erst dann wird gebaut und abgebucht. `getrennt` und `fest` nennen die neuen Merkmale.
  * Verlöre eine Ladestation ihren Platz, wird nicht gebaut, auch wenn er schon vorher nicht erreichbar war (A3d-25).
  * Darf eine Fläche dabei zerfallen (`mitZerfall`), nennt `zugeordnet` die neuen Bezüge der Busse; der Aufrufer setzt sie.
  */
@@ -564,6 +578,7 @@ export function baueMitBelegung(
     const amNachbarn = hof.bauteile.some((b) => beruehrenSich(b, p.bauteil, ctx.cfg) && nurAndereGasse(b, p.bauteil, ctx.cfg));
     return { ok: false, fehler: amNachbarn ? "zuKleinGasse" : "zuKlein" };
   }
+  if (lasstZuKleinesTeil(hof, probe, ctx)) return { ok: false, fehler: "restZuKlein" };
   const e = bauen(hof, kasse, typ, r, ctx, flaeche);
   if (!e.ok) return e;
   wendeSchutzAn(hof, schutz);
