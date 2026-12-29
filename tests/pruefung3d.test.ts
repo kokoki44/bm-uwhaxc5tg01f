@@ -5,7 +5,7 @@ import { abreissen, bauen, busMasseAusKatalog, groessterJeBauart, ladeHof, laeng
 import { enthaelt, ueberlappt, vereinige, type Rechteck, type Seite } from "../src/depot/rechteck";
 import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, hallenplatzJeBus, loeseMerkmale, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, platzNummer, umzuegeBeimAbriss, wendeSchutzAn, zukaufenMitBelegung, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, hallenplatzJeBus, loeseMerkmale, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, platzNummer, platzVon, umzuegeBeimAbriss, wendeSchutzAn, zukaufenMitBelegung, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -1047,7 +1047,8 @@ describe("F1: Zukauf an der Torseite, ohne Anschluss behalten die Busse ihren Pl
 
   it("Zielkonflikt: Lässt sich der Platz mit keinem Merkmal halten, wird das neue Tor trotzdem gebaut", () => {
     // Nur ein Stichweg bei y 23: Der Verbund hat 56 erreichbare Plätze, die Teile einzeln 28. Der zweite Stichweg bei y 40
-    // ergäbe einzeln 84, der Verbund zerfiele. Mit Anschluss ist er gesperrt, ohne Anschluss ist die Folge erst beim Tor da
+    // ergibt einzeln 84, der Verbund zerfällt. Mit Anschluss wird er gebaut, weil der Platz des Busses auf dem zweiten Teil an
+    // derselben Stelle liegt (Kokos Beschluss vom 29.12.2026), ohne Anschluss ist die Folge erst beim Tor da
     const aufbau = () => {
       const h = hof(), k = kasse();
       baue(h, k, "tor", { x: 0, y: 60, b: 4, t: 7 });
@@ -1061,7 +1062,13 @@ describe("F1: Zukauf an der Torseite, ohne Anschluss behalten die Busse ihren Pl
     };
     const STICH: Rechteck = { x: 8, y: 40, b: 4, t: 5 };
     const mit = aufbau();
-    expect(baueMitBelegung(mit.h, mit.k, "fahrweg", STICH, mit.belegt, ctx)).toEqual({ ok: false, fehler: "belegterPlatz" });
+    const [alt] = mit.belegt, stelle = platzVon(analysiereHof(mit.h, ctx), alt.platz)!;
+    const gebaut = baueMitBelegung(mit.h, mit.k, "fahrweg", STICH, mit.belegt, ctx);
+    expect(gebaut).toMatchObject({ ok: true, getrennt: [] });
+    const neu = { ...alt, platz: gebaut.zugeordnet!.get(1)! }, danach = analysiereHof(mit.h, ctx), { x, y, b, t } = stelle;
+    expect(neu.platz).toMatchObject({ x: 12, y: 27 });
+    expect(platzVon(danach, neu.platz)).toMatchObject({ x, y, b, t });
+    expect([alleDa(mit.h, [neu]), danach.summe.flaechenplaetze]).toEqual([true, 84]);
     const { h, k, belegt } = aufbau();
     editorZukauf(h, k, "w", 10, belegt);
     editorBau(h, k, "fahrweg", STICH, belegt);

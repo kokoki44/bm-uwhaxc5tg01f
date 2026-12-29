@@ -1,7 +1,7 @@
 import { config, type BetriebshofConfig, type GrundstueckConfig } from "../config";
 import {
   aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, loeseMerkmale, ohneStationen, ordneZu, planeAbriss, planeFlaechenAenderung, platzFrei, platzVerlust, platzVon, wendeAbrissAn, zukaufenMitBelegung,
-  type Belegung, type Geloest, type PlatzRef, type Schutz,
+  type Belegung, type Geloest, type PlatzRef, type Schutz, type SchutzMitZerfall,
 } from "./plaetze";
 import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse } from "../depot/analyse";
 import {
@@ -224,7 +224,8 @@ function versetze(plan: HofPlan, k: PlanKontext, busId: number, nach: PlatzRef):
  * schützen, außer den eben gesetzten. Jeder Schritt, der die Plätze einer Halle ändern kann, kommt hier vorbei. `vorher` ist
  * der Hof vor dem Schritt, `belegtVorher` die Busse darin. Zerfällt eine Fläche, wird der neue Bezug eines Busses zum geplanten Umzug.
  */
-function loese(plan: HofPlan, k: PlanKontext, vorher: Betriebshof, belegtVorher: readonly Belegung[], schutz: Partial<Schutz> = {}): SchrittFolgen {
+function loese(plan: HofPlan, k: PlanKontext, vorher: Betriebshof, belegtVorher: readonly Belegung[], schutz: Partial<SchutzMitZerfall> = {}): SchrittFolgen {
+  for (const [busId, nach] of schutz.zugeordnet ?? []) versetze(plan, k, busId, nach);
   const { hof } = plan, entfallen = ordneHallenStationen(vorher, hof, k.ctx), belegt = geplanteBelegung(plan, k);
   let zugeordnet = 0;
   for (const b of belegt) {

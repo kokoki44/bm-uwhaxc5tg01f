@@ -255,6 +255,11 @@ export interface Schutz {
   fest?: Map<number, Reihen>;
 }
 
+/** Schutz, bei dem eine Fläche zerfallen darf: `zugeordnet` nennt je Bus den neuen Bezug auf seinen unveränderten Platz (A3d-17). */
+export interface SchutzMitZerfall extends Schutz {
+  zugeordnet?: ReadonlyMap<number, PlatzRef>;
+}
+
 export function wendeSchutzAn(hof: Betriebshof, schutz: Schutz): void {
   trenneTeile(hof, schutz.getrennt);
   for (const b of hof.bauteile) if (schutz.fest?.has(b.id)) b.reihenFest = schutz.fest.get(b.id);
@@ -295,6 +300,10 @@ function* auswahlen<T>(ids: readonly T[]): Generator<T[]> {
   if (n > 3) for (let i = n - 1; i >= 0; i--) yield ids.filter((_, j) => j !== i);
   if (n > 1) yield [...ids];
 }
+
+/** Erreichbare Plätze auf allen Stellplatzflächen, wenn die Merkmale gelten. */
+const erreichbarMit = (hof: Betriebshof, s: Schutz, ctx: HofKontext, speicher?: AnalyseSpeicher): number =>
+  [...analysierePlaetze(mitSchutz(hof, s), ctx, speicher).flaechen.values()].reduce((n, fl) => n + fl.erreichbar, 0);
 
 /**
  * Merkmale, mit denen alle Busse ihren Platz behalten (A3d-17). `hof` ist der Hof nach der Änderung, er wird nicht
@@ -344,7 +353,7 @@ export function schuetzeBelegte(
     }
     return null;
   };
-  const erreichbar = (s: Schutz) => [...analysierePlaetze(mitSchutz(hof, s), ctx, speicher).flaechen.values()].reduce((n, fl) => n + fl.erreichbar, 0);
+  const erreichbar = (s: Schutz) => erreichbarMit(hof, s, ctx, speicher);
   const jeVerbund = [...betroffen].map((v): Schutz | null => {
     // Bei mehreren Verbünden zählen hier nur die Busse auf diesem, alle zusammen prüft `ok` am Ende
     const drauf = belegung.filter((b) => v.teile.includes(b.platz.id)), wartendDrauf = wartende.filter((b) => v.teile.includes(b.platz.id));
@@ -383,6 +392,33 @@ function schuetzeMoeglichst(hof: Betriebshof, gueltige: Belegung[], wartende: re
     if (s) (dabei.push(...dazu), (schutz = s));
   }
   return schutz;
+}
+
+/**
+ * Wählt zwischen dem Schutz, bei dem jeder Bus zu seiner Fläche gehört, und dem Zerfall (A3d-17, Kokos Beschluss vom
+ * 29.12.2026): Die Fläche darf in Teile zerfallen, wenn jeder Bus und jede Ladestation danach an derselben Stelle einen
+ * Platz gleicher Größe und Ausrichtung hat, mit Zufahrt, wenn er vorher eine hatte. Der Bezug eines Busses wechselt dann auf das Teil unter seinem Platz.
+ * `plane` rechnet den Schutz für die genannten Bezüge. Der Zerfall gilt nur, wenn es
+ * sonst keinen Schutz gibt oder er mehr erreichbare Plätze ergibt. `hof` ist der Hof nach der Änderung, ohne Merkmale.
+ */
+function mitZerfall<T extends Schutz>(
+  hof: Betriebshof, vorher: PlatzAnalyse, belegung: readonly (Belegung | Wartend)[], ctx: HofKontext, plane: (neu: <B extends Belegung>(b: B) => B) => T | null,
+): (T & SchutzMitZerfall) | null {
+  const schutz = plane((b) => b);
+  if (schutz && !schutz.getrennt.length && !schutz.fest) return schutz;
+  const zugeordnet = ordneZu(hof, analysierePlaetze(hof, ctx), belegung, ctx.cfg, (b) => platzImMuster(vorher, b.platz));
+  if (!zugeordnet.size) return schutz;
+  const neu = <B extends Belegung>(b: B): B => (zugeordnet.has(b.busId) ? { ...b, platz: zugeordnet.get(b.busId)! } : b);
+  const zerfall = plane(neu);
+  if (!zerfall || (schutz && erreichbarMit(hof, zerfall, ctx) <= erreichbarMit(hof, schutz, ctx))) return schutz;
+  const probe = mitSchutz(hof, zerfall), danach = analysierePlaetze(probe, ctx), alle = belegung.map(neu);
+  const bleibt = (b: Belegung | Wartend) => {
+    if ("mit" in b && b.platz.art === "halle") return wartetWeiter(probe, danach, b, alle, ctx.cfg);
+    const { platz } = neu(b), alt = platzImMuster(vorher, b.platz), pl = platzImMuster(danach, platz);
+    const da = (a: PlatzAnalyse, p: PlatzRef, x: FlaechenPlatz) => a.flaechen.get(a.verbundVon.get(p.id)!.id)!.angeschlossen[x.gasse];
+    return !alt || (!!pl && Math.abs(alt.b - pl.b) < 1e-6 && Math.abs(alt.t - pl.t) < 1e-6 && (da(danach, platz, pl) || !da(vorher, b.platz, alt)));
+  };
+  return belegung.every(bleibt) ? { ...zerfall, zugeordnet } : schutz;
 }
 
 /**
@@ -505,17 +541,19 @@ export function loeseMerkmale(hof: Betriebshof, busse: Belegung[], ctx: HofKonte
  * wird nur gebaut, wenn es tatsächlich mit einem Nachbarn verschmilzt (A3d-19; Regression Prüfung 3d, B4). Geprüft wird
  * an einer Kopie des Hofs; erst dann wird gebaut und abgebucht. `getrennt` und `fest` nennen die neuen Merkmale.
  * Verlöre eine Ladestation ihren Platz, wird nicht gebaut, auch wenn er schon vorher nicht erreichbar war (A3d-25).
+ * Darf eine Fläche dabei zerfallen (`mitZerfall`), nennt `zugeordnet` die neuen Bezüge der Busse; der Aufrufer setzt sie.
  */
 export function baueMitBelegung(
   hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechteck, busse: Belegung[], ctx: HofKontext, flaeche?: FlaechenWahl,
-): BauErgebnis & { eigenstaendig?: boolean } & Partial<Schutz> {
+): BauErgebnis & { eigenstaendig?: boolean } & Partial<SchutzMitZerfall> {
   const belegung = mitStationen(hof, busse), stationen = belegung.length > busse.length;
   const probe = structuredClone(hof);
   const p = bauen(probe, { kontostandEur: kasse.kontostandEur }, typ, r, ctx, flaeche);
   if (!p.ok) return p;
   const vorher = belegung.length ? analysierePlaetze(hof, ctx) : null;
   const { gueltige, wartende } = vorher ? teileBusse(hof, vorher, belegung, ctx.cfg) : { gueltige: [], wartende: [] };
-  const schutz = schuetzeMoeglichst(probe, gueltige, wartende, ctx, p.bauteil.id);
+  const plane = (neu: <B extends Belegung>(b: B) => B) => schuetzeMoeglichst(probe, gueltige.map((b) => neu(b)), wartende.map((b) => neu(b)), ctx, p.bauteil.id);
+  const schutz = vorher ? mitZerfall(probe, vorher, [...gueltige, ...wartende], ctx, plane) : { getrennt: [] };
   if (schutz) wendeSchutzAn(probe, schutz);
   if (!schutz || (stationen && !stationenBleiben(vorher!, analysierePlaetze(probe, ctx), belegung))) {
     const ohne = stationen ? baueMitBelegung(ohneStationen(hof), { ...kasse }, typ, r, busse, ctx, flaeche) : null;
@@ -568,7 +606,7 @@ export function platzVerlust(hof: Betriebshof, a: HofAnalyse, n: HofAnalyse, neu
  */
 export function zukaufenMitBelegung(
   hof: Betriebshof, kasse: Kasse, s: Seite, m: number, g: GrundstueckConfig, busse: Belegung[], ctx: HofKontext,
-): ReturnType<typeof zukaufen> & Partial<Schutz> {
+): ReturnType<typeof zukaufen> & Partial<SchutzMitZerfall> {
   const belegung = mitStationen(hof, busse), { flaeche, kaufpreisEur } = hof.grundstueck, konto = kasse.kontostandEur;
   const vorher = belegung.length ? analysierePlaetze(hof, ctx) : null;
   const e = zukaufen(hof, kasse, s, m, g);
@@ -578,7 +616,9 @@ export function zukaufenMitBelegung(
   const nachher = analysierePlaetze(hof, ctx);
   const bleibt = (b: Belegung) => platzFrei(hof, nachher, belegung, b.mass, b.platz, ctx.cfg, b.busId);
   const warten = gueltige.filter((b) => !bleibt(b)).map((b): Wartend => ({ ...b, mit: new Set(inHalle(vorher, belegung, b.platz)) }));
-  const schutz = schuetzeMoeglichst(hof, gueltige.filter(bleibt), [...wartende, ...warten], ctx) ?? { getrennt: [] };
+  const bleibende = gueltige.filter(bleibt), wartet = [...wartende, ...warten];
+  const plane = (neu: <B extends Belegung>(b: B) => B) => schuetzeMoeglichst(hof, bleibende.map((b) => neu(b)), wartet.map((b) => neu(b)), ctx);
+  const schutz = mitZerfall(hof, vorher, [...bleibende, ...wartet], ctx, plane) ?? { getrennt: [] };
   if (belegung.length > busse.length && !stationenBleiben(vorher, analysierePlaetze(mitSchutz(hof, schutz), ctx), belegung)) {
     Object.assign(hof.grundstueck, { flaeche, kaufpreisEur });
     kasse.kontostandEur = konto;
@@ -826,7 +866,7 @@ export function anzahlUmgesetzt(umzug: Map<number, PlatzRef>, belegung: Belegung
 }
 
 /** Abriss mit allen Folgen für die Busse: neue Plätze je Bus (A3d-18, A3d-11) und Merkmale zum Schutz der übrigen (A3d-17). */
-export interface AbrissPlan extends Schutz {
+export interface AbrissPlan extends SchutzMitZerfall {
   umzug: Map<number, PlatzRef>;
   /** Folgen für Ladestationen auf dem Verbund (A3d-25); fehlt, wenn sich keine ändert. */
   stationen?: StationsUmzug;
@@ -854,7 +894,8 @@ export function wendeAbrissAn(hof: Betriebshof, bauteilId: number, abriss: Abris
  * (A3-22, A3d-13, A3d-18). Hat ein Bus schon vorher keine Zufahrt, muss es seinen Platz danach nur noch geben: So lässt
  * sich nach einem Zukauf ein Tor abreißen, das nicht mehr am Rand liegt. Verschmelzen durch den Abriss andere Flächen (zum Beispiel, wenn eine L-Form zum Rechteck
  * wird) oder drehen sich ihre Reihen, bleiben sie, wie sie sind, soweit belegte Plätze das brauchen (A3d-17).
- * Eine Ladestation muss danach einen Platz im Muster haben, erreichbar muss er nicht sein (A3d-25).
+ * Eine Ladestation muss danach einen Platz im Muster haben, erreichbar muss er nicht sein (A3d-25). Eine unbeteiligte
+ * Fläche darf zerfallen, wenn dort jeder Bus und jede Station stehen bleibt (`mitZerfall`).
  */
 export function planeAbriss(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): AbrissPlan | null {
   const stationen = stationsBelegung(hof);
@@ -867,27 +908,30 @@ export function planeAbriss(hof: Betriebshof, bauteilId: number, belegung: Beleg
   // Wer auch mit Zufahrt keinen gültigen Platz hätte, wartet nicht und sperrt wie bisher
   for (const b of ohneZufahrt) if (!nochDaVorher(belegung, b)) wartende.delete(b.busId);
   // Umzüge nach dem Abriss; dieselben Merkmale gelten für den Hof davor, damit die Umzüge mit ihnen rechnen
-  const umzuege = (probe: Betriebshof): Pick<AbrissPlan, "umzug" | "stationen"> | null => {
+  const umzuege = (probe: Betriebshof, busse: Belegung[]): Pick<AbrissPlan, "umzug" | "stationen"> | null => {
     const inProbe = new Map(probe.bauteile.map((b) => [b.id, b]));
     const vor: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => inProbe.get(b.id) ?? b) };
     const n = analysierePlaetze(probe, ctx, speicher);
     if (andereStationen.some((b) => !platzImMuster(n, b.platz))) return null;
-    const u = umzuegeMitStationen(vor, bauteilId, belegung, ctx, speicher, wartende);
+    const u = umzuegeMitStationen(vor, bauteilId, busse, ctx, speicher, wartende);
     if (!u) return null;
     const { umzug } = u;
-    const neu = belegung.map((b) => (umzug.has(b.busId) ? { ...b, platz: umzug.get(b.busId)! } : b));
+    const neu = busse.map((b) => (umzug.has(b.busId) ? { ...b, platz: umzug.get(b.busId)! } : b));
     const hatPlatz = platzPruefer(probe, n, wartende, ctx.cfg);
     return neu.every((b) => hatPlatz(neu, b)) ? { umzug, ...(u.stationen.size ? { stationen: u.stationen } : {}) } : null;
   };
   const rest: Betriebshof = { ...hof, bauteile: hof.bauteile.filter((x) => x.id !== bauteilId) };
-  const ohneSchutz = umzuege(rest);
-  if (ohneSchutz) return { ...ohneSchutz, getrennt: [] };
   // Schutz nur für Busse auf unbeteiligten Teilen; auf dem Verbund des abgerissenen Teils entscheiden die Umzüge
   const unbeteiligt = belegung.filter((b) => verbundVon.get(b.platz.id) !== verbund);
-  if (!unbeteiligt.length && !andereStationen.length) return null;
-  const warten = unbeteiligt.filter((b) => wartende.has(b.busId)).map((b): Wartend => ({ ...b, mit: new Set(inHalle(vorher, belegung, b.platz)) }));
-  const schutz = schuetzeBelegte(rest, unbeteiligt.filter((b) => !wartende.has(b.busId)), ctx, undefined, (probe) => umzuege(probe) !== null, [...warten, ...andereStationen], speicher);
-  return schutz && { ...umzuege(mitSchutz(rest, schutz))!, ...schutz };
+  return mitZerfall(rest, vorher, [...unbeteiligt, ...andereStationen], ctx, (neu): AbrissPlan | null => {
+    const busse = belegung.map((b) => (unbeteiligt.includes(b) ? neu(b) : b));
+    const ohneSchutz = umzuege(rest, busse);
+    if (ohneSchutz) return { ...ohneSchutz, getrennt: [] };
+    if (!unbeteiligt.length && !andereStationen.length) return null;
+    const warten = unbeteiligt.filter((b) => wartende.has(b.busId)).map((b): Wartend => ({ ...neu(b), mit: new Set(inHalle(vorher, belegung, b.platz)) }));
+    const schutz = schuetzeBelegte(rest, unbeteiligt.filter((b) => !wartende.has(b.busId)).map((b) => neu(b)), ctx, undefined, (probe) => umzuege(probe, busse) !== null, [...warten, ...andereStationen], speicher);
+    return schutz && { ...umzuege(mitSchutz(rest, schutz), busse)!, ...schutz };
+  });
 }
 
 /** Darf das Bauteil abgerissen werden (A3-22, A3d-13, A3d-18)? Bedingungen wie bei `planeAbriss`. */
