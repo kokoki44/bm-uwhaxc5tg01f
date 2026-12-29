@@ -102,14 +102,30 @@ export function verdichte(ring: LonLat[], abstandM: number): LonLat[] {
   return out;
 }
 
-/** Nächster Punkt des Busnetzes zu einem der Punkte. */
-export function naechsteStrasse(net: RoadNetwork, punkte: LonLat[], radiusM: number, zelleM: number): { edge: number; distM: number; punkt: LonLat; strasse: string } | null {
+type StrassenFund = { edge: number; distM: number; punkt: LonLat; strasse: string };
+/** Rundungsreserve der Suche in Metern: Ein Abschnitt genau am Rand des Umkreises fällt nicht heraus. */
+const RESERVE_M = 1e-6;
+
+/**
+ * Nächster Punkt des Busnetzes zu einem der Punkte. Bei gleicher Entfernung gewinnt der frühere Punkt, dann der Abschnitt
+ * mit der kleineren Nummer. Gesucht wird erst in der Nähe, in immer größeren Umkreisen; ist schon eine Straße gefunden,
+ * nur noch so weit, wie sie entfernt ist. Weiter weg kann nichts Näheres liegen.
+ */
+export function naechsteStrasse(net: RoadNetwork, punkte: LonLat[], radiusM: number, zelleM: number): StrassenFund | null {
   const { proj, index } = edgeIndex(net, zelleM);
-  let best: { edge: number; distM: number; punkt: LonLat; strasse: string } | null = null;
+  let best: StrassenFund | null = null;
   for (const q of punkte)
-    for (const id of index.near(q, radiusM)) {
-      const pr = projectOnLine(q, net.edges[id].coords, proj);
-      if (pr.dist <= radiusM && (!best || pr.dist < best.distM)) best = { edge: id, distM: pr.dist, punkt: pr.point, strasse: net.edges[id].name };
+    for (let umkreis = Math.min(best?.distM ?? zelleM, radiusM); ; umkreis = Math.min(2 * umkreis, radiusM)) {
+      let hier: StrassenFund | null = best;
+      for (const id of index.near(q, Math.min(umkreis + RESERVE_M, radiusM))) {
+        const pr = projectOnLine(q, net.edges[id].coords, proj);
+        if (pr.dist <= radiusM && (!hier || pr.dist < hier.distM)) hier = { edge: id, distM: pr.dist, punkt: pr.point, strasse: net.edges[id].name };
+      }
+      // Der Index liefert auch Abschnitte außerhalb des Umkreises: Erst wenn der Fund darin liegt, ist er sicher der nächste
+      if (umkreis >= radiusM || (hier && hier.distM <= umkreis)) {
+        best = hier;
+        break;
+      }
     }
   return best;
 }

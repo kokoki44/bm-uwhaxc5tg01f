@@ -284,6 +284,7 @@ Nach Kokos freigegebenem Plan vom 29.12.2026, je Schritt ein Commit mit Tests:
 5. Anbau zur L-Form: Gehen durch einen Bau erreichbare Abstellplätze verloren, zum Beispiel 34 auf 0, nennt der Editor beide Zahlen und baut erst nach "Ja, trotzdem bauen" (A3d-17). Eigene Plätze des neuen Teils verdecken den Verlust nicht. Gilt für jedes Bauteil, beim Ziehen, beim Klick und bei "Bauen mit Eingabe".
 6. Zu kleines Reststück: Bliebe nach einer neuen Platzgröße oder Aufstellung ein Teil unter dem Mindestmaß allein übrig, ist die Änderung gesperrt, mit eigenem Grund wie beim Teilabriss (A3d-13). Das gilt auch für Teile am Nachbarn, nicht für solche, die schon vorher allein standen.
    Zusatz zu 4: Ein Bau, Abriss oder Zukauf, durch den eine Fläche zerfällt, ist erlaubt, wenn jeder Bus und jede Ladestation an derselben Stelle einen gleichen Platz behält (A3d-17). Vorher war er gesperrt.
+   Zusatz zum Laden: Die Suche nach der nächsten Straße für jeden Standort prüft nur noch die Nähe statt den ganzen Umkreis von 1.500 m. Das Ergebnis ist exakt dasselbe, der Weltaufbau für Norderstedt dauert deutlich kürzer.
 
 ## Merkposten für spätere Etappen
 
