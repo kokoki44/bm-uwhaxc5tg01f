@@ -1,6 +1,6 @@
 import { config, type BetriebshofConfig, type GrundstueckConfig } from "../config";
 import {
-  aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, loeseMerkmale, ohneStationen, ordneZu, planeAbriss, planeFlaechenAenderung, platzFrei, platzVon, wendeAbrissAn, zukaufenMitBelegung,
+  aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, loeseMerkmale, ohneStationen, ordneZu, planeAbriss, planeFlaechenAenderung, platzFrei, platzVerlust, platzVon, wendeAbrissAn, zukaufenMitBelegung,
   type Belegung, type Geloest, type PlatzRef, type Schutz,
 } from "./plaetze";
 import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse } from "../depot/analyse";
@@ -246,13 +246,25 @@ function loese(plan: HofPlan, k: PlanKontext, vorher: Betriebshof, belegtVorher:
   };
 }
 
+/**
+ * Baut im Plan. Mit `vorher`, der Analyse des Hofs vor dem Bau, baut der Schritt nur, wenn dadurch kein erreichbarer
+ * Abstellplatz verloren geht (A3d-17); sonst bleibt der Plan unverändert, und der Editor fragt mit beiden Zahlen nach.
+ * Ohne `vorher` wird danach genau dasselbe gebaut. Alle Sperren gehen vor.
+ */
 export function planBaue(
-  plan: HofPlan, k: PlanKontext, typ: BauteilTyp, r: Rechteck, flaeche?: FlaechenWahl,
-): ({ ok: true; bauteil: Bauteil; kostenEur: number } & SchrittFolgen) | { ok: false; fehler: BauFehler } {
+  plan: HofPlan, k: PlanKontext, typ: BauteilTyp, r: Rechteck, flaeche?: FlaechenWahl, vorher?: HofAnalyse,
+): ({ ok: true; bauteil: Bauteil; kostenEur: number } & SchrittFolgen) | { ok: false; fehler: BauFehler } | { ok: false; fehler: "platzverlust"; vorher: number; nachher: number } {
   return schritt(plan, k.ctx.cfg, (davor) => {
+    const { umzuege } = plan;
     const belegt = geplanteBelegung(plan, k), e = baueMitBelegung(plan.hof, ohneGrenze(), typ, r, belegt, k.ctx, flaeche);
     if (!e.ok) return { ok: false, fehler: e.fehler };
     const folgen = loese(plan, k, davor, belegt, e);
+    const verlust = vorher && platzVerlust(davor, vorher, analysiereHof(plan.hof, k.ctx), e.bauteil.id);
+    if (verlust) {
+      Object.assign(plan.hof, { bauteile: davor.bauteile, naechsteId: davor.naechsteId });
+      plan.umzuege = umzuege;
+      return { ok: false, fehler: "platzverlust", ...verlust };
+    }
     return { ok: true, bauteil: plan.hof.bauteile.find((b) => b.id === e.bauteil.id)!, kostenEur: e.kostenEur, ...folgen };
   });
 }

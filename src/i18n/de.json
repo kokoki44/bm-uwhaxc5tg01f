@@ -202,6 +202,8 @@
   "editor.erstWerkzeug": "Bitte zuerst ein Bauteil wählen.",
   "editor.auswahlHilfe": "Mit der Maus ein Rechteck ziehen plant das gewählte Bauteil. Oder eine freie Zelle anklicken: x und y sind dann eingetragen, Maße tippen, Enter plant es. Einen einzelnen Stellplatz setzt ein Klick. Ein Klick auf ein Bauteil wählt es aus.",
   "editor.baukosten": "Baukosten: {kosten}",
+  "editor.bauenJa": "Ja, trotzdem bauen",
+  "editor.platzverlust": "Durch diesen Bau gehen erreichbare Abstellplätze verloren. Bisher erreichbar: {vorher}, davon danach noch: {nachher}.",
   "editor.gebaut": "{name} geplant für {kosten}.",
   "editor.baufehler.ungueltigeMasse": "Lage und Maße bitte in ganzen Metern, Breite und Tiefe größer als 0.",
   "editor.baufehler.zuKlein": "Zu klein. Mindestmaß: {kurz} × {lang} m.",

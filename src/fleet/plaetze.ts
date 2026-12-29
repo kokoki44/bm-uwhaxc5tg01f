@@ -529,6 +529,39 @@ export function baueMitBelegung(
 }
 
 /**
+ * Erreichbare Abstellplätze vor einem Bau, und wie viele davon danach noch erreichbar sind (A3d-17); null, wenn keiner
+ * verloren geht. Gezählt wird der ganze Hof. Was das neue Teil selbst bringt, zählt nicht mit, sonst verdeckte es einen
+ * Verlust an anderer Stelle: Der Verbund, zu dem es gehört, zählt höchstens so viel wie seine übrigen Teile vorher.
+ */
+export function platzVerlust(hof: Betriebshof, a: HofAnalyse, n: HofAnalyse, neuId: number): { vorher: number; nachher: number } | null {
+  const plaetze = (an: HofAnalyse, v: Verbund): number => {
+    const k = an.verbundKapazitaet.get(v.id)!;
+    if (!v.teile.some((id) => an.verbunden.has(id))) return 0;
+    return k.art === "stellflaeche" ? an.flaechen.get(v.id)!.erreichbar : k.art === "halle" ? k.plaetze : k.art === "stellplatz" ? 1 : 0;
+  };
+  /** Was diese Teile vorher hatten. Von einer zerfallenen Fläche zählen die Plätze mit der Mitte auf einem der Teile. */
+  const hatten = (teile: ReadonlySet<number>): number => {
+    let summe = 0;
+    for (const v of a.verbuende) {
+      const drin = v.teile.filter((id) => teile.has(id));
+      if (!drin.length) continue;
+      const fl = a.flaechen.get(v.id);
+      if (drin.length === v.teile.length) summe += plaetze(a, v);
+      else if (fl) summe += fl.muster.plaetze.filter((pl) => fl.angeschlossen[pl.gasse] && teile.has(flaechenTeilAn(hof, pl.x + pl.b / 2, pl.y + pl.t / 2)?.id ?? -1)).length;
+      else
+        for (const id of drin) {
+          const k = a.kapazitaet.get(id)!;
+          if (k.art === "halle" && a.verbunden.has(id)) summe += k.plaetze;
+        }
+    }
+    return summe;
+  };
+  const neu = n.verbundVon.get(neuId)!, vorher = a.summe.abstellplaetze, eigene = plaetze(n, neu);
+  const nachher = n.summe.abstellplaetze - eigene + Math.min(eigene, hatten(new Set(neu.teile)));
+  return nachher < vorher ? { vorher, nachher } : null;
+}
+
+/**
  * Zukauf mit Schutz der belegten Plätze (A3d-17). Liegt danach ein Tor nicht mehr am Rand, ist kein Platz erreichbar, und
  * Flächen könnten allein dadurch anders verschmelzen oder ihre Reihen drehen. Wegen eines Busses wird der Zukauf nie
  * gesperrt; verlöre eine Ladestation ihren Platz, findet er nicht statt (A3d-25).

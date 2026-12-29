@@ -154,6 +154,11 @@ export function oeffneEditor(k: EditorKontext): void {
 
   // Linke Spalte: Werkzeuge
   const meldung = h("p", { class: "meldung", role: "status", "aria-live": "polite", "data-testid": "editor-meldung" });
+  // Rückfrage vor einem Bau, durch den erreichbare Plätze verloren gehen (A3d-17)
+  const bauJa = h("button", { type: "button", class: "primaer", "data-testid": "editor-bauen-ja", hidden: true, text: t("editor.bauenJa") });
+  bauJa.addEventListener("click", () => bestaetigeBau());
+  // Eine gehaltene Enter-Taste aus den Feldern darf nicht gleich mit bestätigen
+  bauJa.addEventListener("keydown", (e) => e.repeat && e.preventDefault());
   const werkzeuge = h("fieldset", { class: "werkzeuge" }, h("legend", { text: t("editor.werkzeug") }));
   const radio = (wert: string, text: string, farbe?: string, titel?: string) => {
     const id = `wz-${wert}`;
@@ -184,7 +189,7 @@ export function oeffneEditor(k: EditorKontext): void {
   const la = h("label", { for: "e-aufstellung", text: t("editor.flaeche.aufstellung") });
   const flaechenEinstellung = h("div", { class: "zweispaltig", "data-testid": "flaeche-einstellung", hidden: true },
     h("label", { for: "e-platzgroesse", text: t("editor.flaeche.platzgroesse") }), platzWahl, la, aufstellungWahl);
-  for (const x of [platzWahl, aufstellungWahl]) x.addEventListener("change", () => zeigeStelle());
+  for (const x of [platzWahl, aufstellungWahl]) x.addEventListener("change", () => (verwerfeBauFrage(), zeigeStelle()));
   const bauKnopf = h("button", { type: "submit", class: "primaer", "data-testid": "editor-bauen", text: t("editor.bauen") });
   const bauKosten = h("p", { id: "e-baukosten", class: "hilfe", "data-testid": "editor-baukosten" });
   const eingabe = h("form", { class: "eingabe", "data-testid": "editor-eingabe" }, h("h3", { text: t("editor.eingabe") }), h("div", { class: "zweispaltig" }, lx, ex, ly, ey, lb, eb, lt, et), flaechenEinstellung, bauKosten, bauKnopf);
@@ -196,6 +201,7 @@ export function oeffneEditor(k: EditorKontext): void {
   });
   for (const i of [ex, ey, eb, et])
     i.addEventListener("input", () => {
+      verwerfeBauFrage();
       if (werkzeug !== "auswahl") ausFeldern = true;
       zeigeStelle();
     });
@@ -227,7 +233,7 @@ export function oeffneEditor(k: EditorKontext): void {
     h("div", { class: "editor-kopf" }, h("h2", { text: t("editor.titel") }), zurueck),
     werkzeuge,
     h("div", { class: "zweispaltig" }, h("label", { for: "e-raster", text: t("editor.raster") }), rasterWahl),
-    eingabe, meldung, zukauf,
+    eingabe, meldung, bauJa, zukauf,
   );
 
   // Mitte: Draufsicht
@@ -311,7 +317,10 @@ export function oeffneEditor(k: EditorKontext): void {
       k.geschlossen();
     },
     aktualisiere() {
-      if (fuhrparkStand() !== gezeichneterFuhrpark) zeichneFuhrpark();
+      if (fuhrparkStand() !== gezeichneterFuhrpark) {
+        verwerfeBauFrage();
+        zeichneFuhrpark();
+      }
       zeichnePlan();
     },
   };
@@ -408,6 +417,7 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   function waehleWerkzeug(w: BauteilTyp | "auswahl") {
+    verwerfeBauFrage();
     werkzeug = w;
     entferneVorschau();
     const einzeln = w === "stellplatz", flaeche = w === "stellflaeche";
@@ -465,6 +475,7 @@ export function oeffneEditor(k: EditorKontext): void {
 
   /** Meldung unter dem Bauen: Fehler rot mit Warnzeichen, Erfolg neutral. */
   function melde(text: string, ok = false) {
+    verwerfeBauFrage();
     meldung.className = ok ? "erfolg" : "meldung";
     meldung.textContent = ok ? text : t("zeichen.warnung", { text });
   }
@@ -499,11 +510,53 @@ export function oeffneEditor(k: EditorKontext): void {
     ...g.gedreht.map((id) => t("editor.geloest.reihen", { name: bezeichnung(hof.bauteile.find((x) => x.id === id)!), n: analyse.flaechen.get(id)!.erreichbar })),
   ];
 
-  function versucheBau(r: { x: number; y: number; b: number; t: number }) {
+  /** Was gebaut wird: Teil, Lage und bei der Stellplatzfläche ihre Einstellungen. */
+  type Bauwunsch = { typ: BauteilTyp; r: Rechteck; flaeche?: FlaechenWahl };
+  /**
+   * Offene Rückfrage "Ja, trotzdem bauen". Sie gilt nur für genau diesen Bau und verfällt, sobald sich Lage, Werkzeug,
+   * Auswahl, Plan oder Fuhrpark ändern oder eine andere Meldung kommt. So lange zeigt die Draufsicht, was gebaut würde.
+   */
+  let bauFrage: { wunsch: Bauwunsch; auswahl: string; ausFeldern: boolean; fokus: HTMLElement } | null = null;
+  const auswahlStand = () => `${ausgewaehlt}/${ausgewaehlterPlatz}`;
+  function frageBau(wunsch: Bauwunsch, text: string) {
+    melde(text);
+    // Immer nur eine offene Rückfrage
+    const andere = rueckfrageKnopf();
+    if (andere) andere.hidden = true;
+    const fokus = document.activeElement;
+    bauFrage = { wunsch, auswahl: auswahlStand(), ausFeldern, fokus: fokus instanceof HTMLElement && eingabe.contains(fokus) ? fokus : ansicht };
+    ausFeldern = true;
+    zeigeStelle();
+    bauJa.hidden = false;
+    bauJa.focus();
+  }
+  function verwerfeBauFrage() {
+    if (!bauFrage) return;
+    ausFeldern = bauFrage.ausFeldern;
+    bauFrage = null;
+    if (document.activeElement === bauJa) ansicht.focus({ preventScroll: true });
+    bauJa.hidden = true;
+    meldung.className = "meldung";
+    meldung.textContent = "";
+    entferneVorschau();
+    if (ausFeldern) zeigeStelle();
+  }
+  function bestaetigeBau() {
+    if (!bauFrage) return;
+    const { wunsch, fokus } = bauFrage;
+    baue(wunsch, false);
+    fokus.focus({ preventScroll: true });
+  }
+
+  function versucheBau(r: Rechteck) {
     if (werkzeug === "auswahl") return;
+    baue({ typ: werkzeug, r, ...(werkzeug === "stellflaeche" ? { flaeche: flaechenWahl() } : {}) }, true);
+  }
+  function baue(wunsch: Bauwunsch, nachfragen: boolean) {
+    verwerfeBauFrage();
     // Belegte Plätze bleiben: Verschöbe der Bau welche, bleiben Teile eigenständig (A3d-17); unter dem Mindestmaß nur, wenn er verschmilzt (A3d-19)
-    const e = planBaue(plan, planKontext, werkzeug, r, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
-    if (!e.ok) return melde(baufehlerText(e.fehler, werkzeug));
+    const e = planBaue(plan, planKontext, wunsch.typ, wunsch.r, wunsch.flaeche, nachfragen ? analyse : undefined);
+    if (!e.ok) return e.fehler === "platzverlust" ? frageBau(wunsch, t("editor.platzverlust", { vorher: e.vorher, nachher: e.nachher })) : melde(baufehlerText(e.fehler, wunsch.typ));
     ausgewaehlt = e.bauteil.id;
     ausgewaehlterPlatz = null;
     ausFeldern = false;
@@ -515,6 +568,7 @@ export function oeffneEditor(k: EditorKontext): void {
    * Merkmale. `ausFeld`: das Zahlenfeld der rechten Spalte, das den Schritt ausgelöst hat.
    */
   function aenderung(text?: string, folgen?: SchrittFolgen, erstattungGenannt = false, ausFeld?: HTMLInputElement) {
+    verwerfeBauFrage();
     rechne();
     const texte = [...(text ? [text] : []), ...(folgen ? [...hallenTexte(folgen, erstattungGenannt), ...schutzTexte(folgen), ...zuordnungTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
     if (texte.length) melde(texte.join(" "), true);
@@ -1046,6 +1100,7 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   function zeichneHof() {
+    if (bauFrage && bauFrage.auswahl !== auswahlStand()) verwerfeBauFrage();
     const f = hof.grundstueck.flaeche;
     gezeichneterFuhrpark = fuhrparkStand();
     setzeAusschnitt(ausschnitt);
@@ -1231,6 +1286,13 @@ export function oeffneEditor(k: EditorKontext): void {
    * bauen würde, bei "Auswählen" nur die Zelle. Ohne angeklickte Zelle oder Eingabe stehen da nur die Baukosten.
    */
   function zeigeStelle() {
+    if (bauFrage) {
+      const { typ, r } = bauFrage.wunsch;
+      zeichneVorschau(typ, r);
+      vorschauMuster.replaceChildren();
+      if (typ === "stellflaeche") zeichneMuster(vorschauMuster, musterFuer(r));
+      return;
+    }
     if (!ausFeldern) return zeigeBaukosten();
     if (werkzeug === "stellplatz") {
       gezeigt = "";
@@ -1288,6 +1350,7 @@ export function oeffneEditor(k: EditorKontext): void {
     const nurSchieben = e.button !== 0 || e.ctrlKey;
     if (nurSchieben || werkzeug === "auswahl") zieht = { von: { clientX: e.clientX, clientY: e.clientY }, ausschnitt: sichtbar(), bewegt: false };
     if (nurSchieben) return svg.setPointerCapture(e.pointerId);
+    verwerfeBauFrage();
     startRoh = hofPunkt(e);
     start = [amRaster(startRoh[0]), amRaster(startRoh[1])];
     startZeiger = { clientX: e.clientX, clientY: e.clientY };
@@ -1323,6 +1386,8 @@ export function oeffneEditor(k: EditorKontext): void {
   });
   /** Vorschau zum Zeiger, auch wenn sich nur der Ausschnitt darunter bewegt hat. */
   function zeigerBewegt(e: Zeigerort) {
+    // Bei offener Rückfrage bleibt die Vorschau an der Stelle, nach der gefragt ist
+    if (bauFrage) return;
     if (werkzeug === "stellplatz") {
       // Der Platz folgt dem Zeiger ohne gedrückte Taste; über einem Bauteil wählt der Klick aus, dort gibt es keine Vorschau
       const p = hofPunkt(e);
@@ -1338,10 +1403,11 @@ export function oeffneEditor(k: EditorKontext): void {
   }
   svg.addEventListener("pointerleave", () => {
     zeiger = null;
-    if (werkzeug === "stellplatz") zeigeBaukosten();
+    if (werkzeug === "stellplatz" && !bauFrage) zeigeBaukosten();
   });
   svg.addEventListener("pointercancel", () => {
     beendeZiehen();
+    verwerfeBauFrage();
     start = startRoh = null;
     ausFeldern = false;
     entferneVorschau();
