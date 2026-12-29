@@ -235,7 +235,7 @@ Unabhängige Prüfung (Subagent, nur lesend, Bereich 7c3b802 bis 91ec1bc). Behob
 
 Im Test "A3d-17" aus Schritt 7 kam ein Fahrweg im Westen dazu, weil der Aufbau nach B1 sonst nicht verschmilzt; die Erwartungen sind unverändert. Fragen an Koko: Nummerierung bei "längs" (V1), ob "eigenständig" dauerhaft bleibt (V4), Zeichnung der Busse in einer L-Halle (V5).
 
-### Korrekturen nach der Abnahme von 3d (in Arbeit)
+### Korrekturen nach der Abnahme von 3d (umgesetzt, wartet auf Kokos Abnahme)
 
 Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Regressionstest:
 
@@ -250,6 +250,12 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Regressionstest:
 9. Merkmale lösen (A3d-17): "Eigenständig" und festgehaltene Reihen fallen weg, sobald ohne sie kein belegter Platz mehr verschoben würde, beim Öffnen des Editors und nach jeder Änderung darin, mit Meldung. Vorher blieb eine Fläche für immer getrennt, auch wenn der Bus längst woanders stand. Das Merkmal bleibt, wenn sonst eine verschmolzene Fläche zerfiele oder Plätze wegfielen, der Hinweis "Nicht verschmolzen" nennt das jetzt mit.
 10. Vorschau beim Ziehen einer Stellplatzfläche (A3d-20): Plätze und Fahrgassen erscheinen schon beim Ziehen, Zahl, Kosten und Eingabefelder laufen mit. Vorher war nur ein leeres Rechteck zu sehen. An einer Stelle, an der sich nicht bauen lässt, stehen statt der Plätze ein roter, schraffierter Rahmen und der Grund. Andere Bauteile werden gezogen wie bisher.
 11. Zeichnung der Busse in Hallen (A3d-5, A3d-18): Jeder Bus steht im Editor auf einem eigenen Streifen ganz in der Halle, mit der Stirnseite zur Zufahrt. Vorher richtete sich die Zeichnung nach der langen Seite des Rechtecks, in dem der Bus steht: In breiten Hallen standen Busse quer, und bei mehreren Bussen liefen sie aus der Halle. Zahl und Zeichnung kommen jetzt aus derselben Rechnung, die Platzzahlen sind unverändert.
+12. Unabhängige Prüfung der Schritte 1 bis 11: ein Fehler (F1), eine Testlücke (P1), zwei vorbestehende Punkte (V1, V2).
+    - F1, behoben (A3d-17): Nach einem Zukauf an der Torseite war kein Platz erreichbar, und damit schützte nichts mehr die belegten Plätze. Beim nächsten Umbau oder beim neuen Tor konnten Flächen verschmelzen oder ihre Reihen drehen, und der Bus verlor seinen Platz. Schon der Zukauf selbst konnte das auslösen. Jetzt bleibt der Platz erhalten, bis er wieder erreichbar ist, auch über Speichern und Laden. Das neue Tor ist nie wegen eines wartenden Busses gesperrt.
+    - P1, ergänzt: Die Zufallsprobe zu Bau und Abriss prüft jetzt auch, dass ein Verbund nie weniger erreichbare Plätze hat als seine Teile einzeln und dass ein neuer Fahrweg ihre Zahl nie senkt.
+    - V1, offen, Koko entscheidet: Der Anbau zu einer L-Form kann ohne Rückfrage alle erreichbaren Plätze kosten. Beispiel: Tor (0, 0, 4 × 4), Fahrweg (4, 0, 4 × 80), Flächen (8, 0, 30 × 40) und (38, 0, 30 × 40) mit 34 Plätzen; nach der dritten Fläche (38, 40, 30 × 40) sind 0 erreichbar.
+    - V2, offen, Koko entscheidet: Löst eine Änderung von Platzgröße oder Aufstellung einen Verbund auf, kann ein Teil unter dem Mindestmaß allein übrig bleiben.
+    - Zielkonflikt nach F1, offen, Koko entscheidet: Baut man nach einem Zukauf ohne Tor einen Fahrweg, mit dem die Teile einer Fläche einzeln mehr Plätze erreichen als zusammen, zerfällt die Fläche mit dem neuen Tor, und Busse darauf haben ohne Meldung keinen gültigen Platz (A3d-17).
 
 ## Merkposten für spätere Etappen
 

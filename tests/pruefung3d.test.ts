@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
 import { analysiereHof, hallenPlaetze, hallenPlaetzeImVerbund, hallenStreifenImVerbund, teilabrissLaesstMindestmass, verbundHallenPlaetze } from "../src/depot/analyse";
-import { abreissen, bauen, busMasseAusKatalog, groessterJeBauart, ladeHof, laengsterBus, neuerHof, passtBus, platzbedarf, serialisiereHof, standardFlaeche, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
+import { abreissen, bauen, busMasseAusKatalog, groessterJeBauart, ladeHof, laengsterBus, neuerHof, passtBus, platzbedarf, serialisiereHof, standardFlaeche, zukaufen, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
 import { enthaelt, ueberlappt, vereinige, type Rechteck, type Seite } from "../src/depot/rechteck";
 import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, hallenplatzJeBus, loeseMerkmale, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, wendeSchutzAn, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, hallenplatzJeBus, loeseMerkmale, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, platzNummer, umzuegeBeimAbriss, wendeSchutzAn, zukaufenMitBelegung, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -713,6 +713,15 @@ describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach 
     expect(() => ladeHof(kaputt)).toThrow(/Stellplatzfläche ungültig/);
   });
 
+  /** Grundregel A3d-3: Ein Verbund hat mindestens so viele erreichbare Plätze wie seine Teile einzeln, auch mit festen Reihen. */
+  const mindestensDieTeile = (h: Betriebshof) => {
+    const an = analysiereHof(h, ctx);
+    const einzeln = analysiereHof({ ...h, bauteile: h.bauteile.map((b) => ({ ...b, eigenstaendig: true })) }, ctx).flaechen;
+    for (const [id, fl] of an.flaechen)
+      expect(fl.erreichbar).toBeGreaterThanOrEqual(an.verbundVon.get(id)!.teile.reduce((n, x) => n + einzeln.get(x)!.erreichbar, 0));
+    return an.summe.flaechenplaetze;
+  };
+
   it("Zufallsprobe: Bau und Abriss nehmen keinem Bus seinen Platz", () => {
     let s = 11;
     const z = (n: number) => {
@@ -729,8 +738,10 @@ describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach 
       const richtung = () => [...analysiereHof(h, ctx).flaechen.values()].map((x) => x.reihen).join();
       const frei = freiePlaetze(h, analysiereHof(h, ctx), [], SOLO, cfg).filter(() => i % 4 > 0 && z(6) === 0); // jeder vierte Hof ist leer
       let belegt: Belegung[] = frei.map((p, j) => ({ busId: j + 1, platz: p.platz, mass: SOLO }));
-      const vorher = richtung();
+      const vorher = richtung(), plaetzeVorher = mindestensDieTeile(h);
       const e = baueMitBelegung(h, k, "fahrweg", WEST, belegt, ctx);
+      // Ein neuer Fahrweg senkt die Zahl der erreichbaren Plätze nie
+      expect(mindestensDieTeile(h)).toBeGreaterThanOrEqual(plaetzeVorher);
       if (e.ok && e.fest) fest++;
       if (richtung() !== vorher) gedreht++;
       expect(alleDa(h, belegt)).toBe(true);
@@ -741,6 +752,7 @@ describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach 
       belegt = belegt.map((b) => ({ ...b, platz: plan.umzug.get(b.busId) ?? b.platz }));
       abreissen(h, k, weg.id, cfg);
       expect(alleDa(h, belegt)).toBe(true);
+      mindestensDieTeile(h);
     }
     // Die Probe trifft beide Fälle
     expect([fest > 0, gedreht > 0]).toEqual([true, true]);
@@ -915,6 +927,191 @@ describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach 
   it("Texte: Form nennt auch die erreichbaren Plätze, festgehaltene Reihen haben einen eigenen Text", () => {
     expect(t("editor.nichtVerschmolzen.form")).toBe("Nicht verschmolzen: Die Flächen bilden zusammen kein Rechteck, oder zusammen wären weniger Plätze vorhanden oder erreichbar.");
     expect(t("editor.reihenFest")).toBe("Die Reihen bleiben, wie sie sind: Sonst würden belegte Plätze ihre Lage ändern.");
+  });
+});
+
+describe("F1: Zukauf an der Torseite, ohne Anschluss behalten die Busse ihren Platz (A3d-17)", () => {
+  const STANDARD: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 15, aufstellung: "senkrecht" };
+  const alleDa = (h: Betriebshof, belegt: Belegung[]) => alleBusseHabenPlatz(h, analysiereHof(h, ctx), belegt, cfg);
+  /** Bau wie im Editor: mit Schutz, danach überflüssige Merkmale lösen. */
+  function editorBau(h: Betriebshof, k: Kasse, typ: BauteilTyp, r: Rechteck, belegt: Belegung[], f?: FlaechenWahl) {
+    const e = baueMitBelegung(h, k, typ, r, belegt, ctx, f);
+    if (!e.ok) throw new Error(`${typ} ${JSON.stringify(r)}: ${e.fehler}`);
+    loeseMerkmale(h, belegt, ctx, new Set([...e.getrennt!, ...(e.fest?.keys() ?? [])]));
+    return e;
+  }
+
+  it("Beispiel A: Das Merkmal am Anbau bleibt, solange kein Platz erreichbar ist; mit dem neuen Tor steht der Bus wieder richtig", () => {
+    const h = hof(48, 54), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 20, b: 4, t: 4 });
+    baue(h, k, "fahrweg", { x: 4, y: 0, b: 4, t: 54 });
+    const a = baue(h, k, "stellflaeche", { x: 8, y: 25, b: 40, t: 25 }, STANDARD);
+    const belegt = [bus(1, 8, 25, a.id)];
+    expect(alleDa(h, belegt)).toBe(true);
+    const b = editorBau(h, k, "stellflaeche", { x: 8, y: 0, b: 40, t: 25 }, belegt, STANDARD);
+    expect([b.eigenstaendig, analysiereHof(h, ctx).summe.flaechenplaetze]).toEqual([true, 22]);
+    expect(zukaufen(h, k, "w", 10, config.grundstueck).ok).toBe(true);
+    expect(loeseMerkmale(h, belegt, ctx)).toEqual({ verschmolzen: [], gedreht: [] });
+    editorBau(h, k, "tor", { x: -10, y: 20, b: 10, t: 4 }, belegt);
+    expect([alleDa(h, belegt), analysiereHof(h, ctx).summe.flaechenplaetze]).toEqual([true, 22]);
+  });
+
+  it("Beispiel B: Das neue Tor dreht die Reihen nicht, wenn ein Bus darauf wartet", () => {
+    const h = hof(84, 84), k = kasse();
+    baue(h, k, "tor", { x: 80, y: 20, b: 4, t: 4 });
+    baue(h, k, "fahrweg", { x: 4, y: 0, b: 76, t: 4 });
+    baue(h, k, "fahrweg", { x: 76, y: 4, b: 4, t: 20 });
+    const a = baue(h, k, "stellflaeche", { x: 20, y: 4, b: 40, t: 40 }, SOLO_PLATZ);
+    baue(h, k, "stellflaeche", { x: 20, y: 44, b: 40, t: 40 }, SOLO_PLATZ);
+    const belegt = [bus(1, 20, 7.45, a.id)];
+    expect([alleDa(h, belegt), analysiereHof(h, ctx).summe.flaechenplaetze]).toEqual([true, 46]);
+    expect(zukaufen(h, k, "o", 10, config.grundstueck).ok).toBe(true);
+    loeseMerkmale(h, belegt, ctx);
+    editorBau(h, k, "fahrweg", { x: 16, y: 4, b: 4, t: 80 }, belegt);
+    editorBau(h, k, "tor", { x: 84, y: 20, b: 10, t: 4 }, belegt);
+    expect([alleDa(h, belegt), analysiereHof(h, ctx).summe.flaechenplaetze]).toEqual([true, 46]);
+  });
+
+  /** Zukauf wie im Editor. */
+  function editorZukauf(h: Betriebshof, k: Kasse, s: Seite, m: number, belegt: Belegung[]) {
+    const e = zukaufenMitBelegung(h, k, s, m, config.grundstueck, belegt, ctx);
+    if (!e.ok) throw new Error(e.fehler);
+    loeseMerkmale(h, belegt, ctx, new Set([...(e.getrennt ?? []), ...(e.fest?.keys() ?? [])]));
+    return e;
+  }
+  const nummern = (h: Betriebshof, belegt: Belegung[]) => belegt.map((b) => platzNummer(analysiereHof(h, ctx), b.platz));
+
+  it("schon der Zukauf ließe Flächen verschmelzen, weil dann alle 0 Plätze erreichen: Sie bleiben getrennt, auch über Speichern und Laden", () => {
+    const { h, k, a, b } = stapel(false);
+    const belegt = [bus(1, 12, 44, b.id)];
+    expect(alleDa(h, belegt)).toBe(true);
+    const vorher = nummern(h, belegt);
+    const ohne = structuredClone(h);
+    zukaufen(ohne, k, "w", 10, config.grundstueck);
+    expect([analysiereHof(ohne, ctx).verbundVon.get(a.id)!.teile, nummern(ohne, belegt)]).toEqual([[a.id, b.id], [null]]);
+    expect(editorZukauf(h, k, "w", 10, belegt).getrennt).toEqual([b.id]);
+    expect([alleDa(h, belegt), nummern(h, belegt)]).toEqual([false, vorher]);
+    const geladen = ladeHof(serialisiereHof(h));
+    expect(schuetzeNachLaden(geladen, belegt, ctx)).toEqual([]);
+    expect(geladen).toEqual(h);
+    editorBau(geladen, k, "tor", { x: -10, y: 60, b: 10, t: 7 }, belegt);
+    expect([alleDa(geladen, belegt), analysiereHof(geladen, ctx).summe.flaechenplaetze]).toEqual([true, 84]);
+    // Ein Stand, der ohne diesen Schutz gespeichert wurde, bekommt ihn beim Laden
+    expect(schuetzeNachLaden(ohne, belegt, ctx)).toHaveLength(1);
+    expect(nummern(ohne, belegt)).toEqual(vorher);
+  });
+
+  it("schon der Zukauf drehte die Reihen: Sie bleiben fest, bis das neue Tor steht", () => {
+    const h = hof(100, 100), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 4 });
+    baue(h, k, "fahrweg", { x: 4, y: 10, b: 4, t: 80 });
+    const [a, b] = [10, 50].map((y) => baue(h, k, "stellflaeche", { x: 8, y, b: 40, t: 40 }, SOLO_PLATZ));
+    const belegt = [bus(1, 8, 27, a.id)];
+    expect([alleDa(h, belegt), analysiereHof(h, ctx).summe.flaechenplaetze]).toEqual([true, 55]);
+    expect(editorZukauf(h, k, "w", 10, belegt).fest).toEqual(new Map([[a.id, "x"], [b.id, "x"]]));
+    expect(nummern(h, belegt)).not.toContain(null);
+    // Umbauten ohne Anschluss: Fahrweg im Osten und zweiter Zukauf ändern daran nichts, das Tor kommt zuletzt
+    editorBau(h, k, "fahrweg", { x: 48, y: 10, b: 4, t: 80 }, belegt);
+    editorZukauf(h, k, "n", 6, belegt);
+    editorBau(h, k, "tor", { x: -10, y: 40, b: 10, t: 4 }, belegt);
+    expect([alleDa(h, belegt), analysiereHof(h, ctx).summe.flaechenplaetze]).toEqual([true, 55]);
+    // Mit Anschluss ergibt sich die Richtung wieder von selbst
+    expect(h.bauteile.filter((x) => x.eigenstaendig || x.reihenFest)).toEqual([]);
+  });
+
+  it("Hallen ohne Anschluss: Eine neue Halle verbindet zwei besetzte nur, wenn es danach für alle reicht", () => {
+    const BREIT: BusMass = { laengeM: 12, breiteM: 3.1, bauart: "Solo" }; // nur für die Rechnung: 4,0 m je Platz
+    const inHalle = (busId: number, id: number, mass: BusMass): Belegung => ({ busId, platz: { art: "halle", id }, mass });
+    const h = hof(60, 60), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 40, b: 50, t: 7 });
+    const [h1, h2] = [{ x: 10, y: 20, b: 16, t: 20 }, { x: 34, y: 20, b: 8, t: 20 }].map((r) => baue(h, k, "halle", r));
+    // Acht schmale Busse in 16 m, zwei breite in 8 m. Zusammen zählt der breiteste: 32 m reichen nur für 8 von 10
+    const belegt = [...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => inHalle(i, h1.id, { ...MINI, breiteM: 1.1 })), inHalle(9, h2.id, BREIT), inHalle(10, h2.id, BREIT)];
+    expect(alleDa(h, belegt)).toBe(true);
+    editorZukauf(h, k, "w", 10, belegt);
+    expect(alleDa(h, belegt)).toBe(false);
+    expect(editorBau(h, k, "halle", { x: 26, y: 20, b: 8, t: 20 }, belegt).eigenstaendig).toBe(true);
+    editorBau(h, k, "tor", { x: -10, y: 40, b: 10, t: 7 }, belegt);
+    expect(alleDa(h, belegt)).toBe(true);
+    // Eine Halle ohne Zufahrt, in der ein Bus wartet, bekommt sie über eine neue Halle
+    const g = hof(60, 60);
+    baue(g, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
+    baue(g, k, "fahrweg", { x: 4, y: 40, b: 50, t: 7 });
+    const [hinten, vorn] = [{ x: 10, y: 0, b: 20, t: 10 }, { x: 10, y: 20, b: 20, t: 20 }].map((r) => baue(g, k, "halle", r));
+    const zwei = [inHalle(1, hinten.id, SOLO), inHalle(2, vorn.id, SOLO)];
+    expect(alleDa(g, zwei)).toBe(false);
+    expect(editorBau(g, k, "halle", { x: 10, y: 10, b: 20, t: 10 }, zwei).eigenstaendig).toBe(false);
+    expect(alleDa(g, zwei)).toBe(true);
+  });
+
+  it("Zielkonflikt: Lässt sich der Platz mit keinem Merkmal halten, wird das neue Tor trotzdem gebaut", () => {
+    // Nur ein Stichweg bei y 23: Der Verbund hat 56 erreichbare Plätze, die Teile einzeln 28. Der zweite Stichweg bei y 40
+    // ergäbe einzeln 84, der Verbund zerfiele. Mit Anschluss ist er gesperrt, ohne Anschluss ist die Folge erst beim Tor da
+    const aufbau = () => {
+      const h = hof(), k = kasse();
+      baue(h, k, "tor", { x: 0, y: 60, b: 4, t: 7 });
+      baue(h, k, "fahrweg", { x: 4, y: 0, b: 4, t: 67 });
+      baue(h, k, "fahrweg", { x: 8, y: 23, b: 4, t: 5 });
+      const a = baue(h, k, "stellflaeche", { x: 12, y: 10, b: 100, t: 17 }, SOLO_PLATZ);
+      baue(h, k, "stellflaeche", { x: 12, y: 27, b: 100, t: 31 }, SOLO_PLATZ);
+      const belegt = [bus(1, 12, 27, a.id)];
+      expect([alleDa(h, belegt), analysiereHof(h, ctx).summe.flaechenplaetze]).toEqual([true, 56]);
+      return { h, k, belegt };
+    };
+    const STICH: Rechteck = { x: 8, y: 40, b: 4, t: 5 };
+    const mit = aufbau();
+    expect(baueMitBelegung(mit.h, mit.k, "fahrweg", STICH, mit.belegt, ctx)).toEqual({ ok: false, fehler: "belegterPlatz" });
+    const { h, k, belegt } = aufbau();
+    editorZukauf(h, k, "w", 10, belegt);
+    editorBau(h, k, "fahrweg", STICH, belegt);
+    expect(nummern(h, belegt)).not.toContain(null);
+    expect(baueMitBelegung(h, k, "tor", { x: -10, y: 60, b: 10, t: 7 }, belegt, ctx).ok).toBe(true);
+    expect(analysiereHof(h, ctx).summe.flaechenplaetze).toBe(84);
+  });
+
+  it("Zufallsprobe: Zukauf, Umbau, Laden und neues Tor nehmen keinem Bus den Platz im Muster", () => {
+    let s = 2026;
+    const z = (n: number) => {
+      s = (s + 0x6d2b79f5) | 0;
+      let x = Math.imul(s ^ (s >>> 15), 1 | s);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) % n;
+    };
+    let gewartet = 0, wieder = 0;
+    for (let i = 0; i < 25; i++) {
+      const [B, T] = [24 + z(20), 20 + z(20)], [sp, ze] = [1 + z(2), 1 + z(2)];
+      let h = hof(24 + B * 2, 24 + T * 2);
+      const k = kasse();
+      baue(h, k, "tor", { x: 0, y: 14, b: 6, t: 4 });
+      baue(h, k, "fahrweg", { x: 6, y: 10, b: 4, t: 4 + 2 * T });
+      const teil = (j: number): Rechteck => ({ x: 10 + B * (j % 2), y: 14 + T * Math.floor(j / 2), b: B, t: T });
+      for (const j of [0, 1, 2, 3]) if (j % 2 < sp && j < 2 * ze) baue(h, k, "stellflaeche", teil(j), SOLO_PLATZ);
+      const f = freiePlaetze(h, analysiereHof(h, ctx), [], SOLO, cfg);
+      if (!f.length) continue;
+      const belegt = [{ busId: 1, platz: f[z(f.length)].platz, mass: SOLO }];
+      editorZukauf(h, k, "w", 8, belegt);
+      for (let n = 0; n < 3; n++) {
+        const was = z(4);
+        if (was === 0) {
+          const j = z(4);
+          if (!h.bauteile.some((x) => ueberlappt(x, teil(j)))) editorBau(h, k, "stellflaeche", teil(j), belegt, SOLO_PLATZ);
+        } else if (was === 1) {
+          const r = { x: 10, y: 10, b: 2 * B, t: 4 };
+          if (!h.bauteile.some((x) => ueberlappt(x, r))) editorBau(h, k, "fahrweg", r, belegt);
+        } else if (was === 2) editorZukauf(h, k, (["n", "o", "s"] as Seite[])[z(3)], 5, belegt);
+        else {
+          h = ladeHof(serialisiereHof(h));
+          schuetzeNachLaden(h, belegt, ctx);
+        }
+        expect(nummern(h, belegt)).not.toContain(null);
+        if (!alleDa(h, belegt)) gewartet++;
+      }
+      editorBau(h, k, "tor", { x: -8, y: 14, b: 8, t: 4 }, belegt);
+      expect(alleDa(h, belegt)).toBe(true);
+      wieder++;
+    }
+    expect([gewartet > 20, wieder > 10]).toEqual([true, true]);
   });
 });
 

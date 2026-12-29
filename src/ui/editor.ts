@@ -1,12 +1,12 @@
 import { config } from "../config";
 import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
 import {
-  abreissen, BAUTEIL_TYPEN, baukostenEur, groessterJeBauart, mindestmass, passtBus, pruefeLage, setzeLadeleistung, zukaufen, zukaufHoechstM, zukaufKostenEur,
+  abreissen, BAUTEIL_TYPEN, baukostenEur, groessterJeBauart, mindestmass, passtBus, pruefeLage, setzeLadeleistung, zukaufHoechstM, zukaufKostenEur,
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext,
 } from "../depot/hof";
 import { kontakt, type Rechteck, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, hallenplatzJeBus, planeAbriss, loeseMerkmale, planeFlaechenAenderung, wendeSchutzAn, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
+import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, hallenplatzJeBus, planeAbriss, loeseMerkmale, planeFlaechenAenderung, wendeSchutzAn, zukaufenMitBelegung, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung, type FlaechenMuster } from "../depot/stellflaeche";
 import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
@@ -144,8 +144,8 @@ export function oeffneEditor(k: EditorKontext): void {
   seiteWahl.addEventListener("change", zukaufInfoSetzen);
   zukaufM.addEventListener("input", zukaufInfoSetzen);
   zukaufKnopf.addEventListener("click", () => {
-    const e = zukaufen(hof, k.spiel, seiteWahl.value as Seite, Number(zukaufM.value), config.grundstueck);
-    if (e.ok) aenderung(t("editor.zukaufOk", { kosten: euro(e.kostenEur) }));
+    const e = zukaufenMitBelegung(hof, k.spiel, seiteWahl.value as Seite, Number(zukaufM.value), config.grundstueck, k.belegung?.() ?? [], k.ctx);
+    if (e.ok) aenderung(t("editor.zukaufOk", { kosten: euro(e.kostenEur) }), e);
     else melde(t(`editor.zukaufFehler.${e.fehler}` as TextKey, { max: zahl(config.grundstueck.hoechstflaecheM2), ha: zahl(config.grundstueck.hoechstflaecheM2 / 10000), verhaeltnis: config.grundstueck.maxSeitenverhaeltnis }));
   });
   const zukauf = h("div", { class: "zukauf" }, h("h3", { text: t("editor.zukauf") }), h("div", { class: "zweispaltig" }, h("label", { for: "e-seite", text: t("editor.seite") }), seiteWahl, h("label", { for: "e-zukauf", text: t("editor.meter") }), zukaufM), zukaufInfo, zukaufKnopf);
