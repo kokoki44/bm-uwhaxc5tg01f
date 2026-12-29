@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
 import { analysiereHof, teilabrissLaesstMindestmass } from "../src/depot/analyse";
-import { abreissen, bauen, laengsterBus, neuerHof, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
+import { abreissen, bauen, ladeHof, laengsterBus, neuerHof, serialisiereHof, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
 import type { Rechteck } from "../src/depot/rechteck";
+import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, alleBusseHabenPlatz, baueMitBelegung, planeAbriss, trenneTeile, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, alleBusseHabenPlatz, baueMitBelegung, planeAbriss, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -246,6 +247,101 @@ describe("Schutz belegter Plätze bei jeder Änderung am Hof (A3d-17, Korrektur 
     expect(t("editor.baufehler.belegterPlatz")).toContain("Bus");
     // Ein Bus, der schon vorher keinen gültigen Platz hatte, verhindert das Bauen nicht
     expect(baueMitBelegung(h, k, "fahrweg", { x: 8, y: 40, b: 4, t: 5 }, [bus(1, 13, 11, a.id)], ctx).ok).toBe(true);
+  });
+});
+
+describe("Fehler 1: Gasse endet an der Fuge zweier aneinanderstoßender Fahrwege (A3d-10, A3d-16)", () => {
+  /** Fläche 40 × 17 bei (20, 0), Gasse y 13,5 bis 17. Zubringer im Westen aus einem oder zwei Teilen, Fuge bei y. */
+  function mitFuge(fuge: number, zweiter = true) {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 0, b: 4, t: 4 });
+    baue(h, k, "fahrweg", { x: 4, y: 0, b: 12, t: 4 });
+    const oben = baue(h, k, "fahrweg", { x: 16, y: 0, b: 4, t: fuge });
+    const unten = zweiter ? baue(h, k, "fahrweg", { x: 16, y: fuge, b: 4, t: 40 - fuge }) : null;
+    const f = baue(h, k, "stellflaeche", { x: 20, y: 0, b: 40, t: 17 }, SOLO_PLATZ);
+    return { h, k, f, oben, unten };
+  }
+
+  it("Fuge bei y 15 und bei y 14: alle 11 Plätze sind erreichbar und haben einen Weg", () => {
+    for (const y of [15, 14]) {
+      const { h, f, oben, unten } = mitFuge(y);
+      const an = analysiereHof(h, ctx);
+      expect(an.flaechen.get(f.id)!.erreichbar).toBe(11);
+      expect(an.flaechen.get(f.id)!.anschlussAn).toEqual([[oben.id, unten!.id]]);
+      expect(an.fehler).toEqual([]);
+      expect(an.summe.flaechenplaetze).toBe(11);
+      const wege = berechneWege(h, an, cfg).flaechenPlaetze;
+      expect(wege.size).toBe(11);
+      expect([...wege.values()].every((w) => Number.isFinite(w.laengeM))).toBe(true);
+    }
+  });
+
+  it("die Wendewarnung nennt beide Fahrwege an der Fuge", () => {
+    const { h, oben, unten } = mitFuge(15);
+    const ids = analysiereHof(h, ctx).warnungen.filter((w) => w.code === "keineWendemoeglichkeit").map((w) => w.bauteil);
+    expect(ids).toContain(oben.id);
+    expect(ids).toContain(unten!.id);
+  });
+
+  it("ein durchgehender Fahrweg bleibt der einzige Anschluss", () => {
+    const { h, f, oben } = mitFuge(40, false);
+    expect(analysiereHof(h, ctx).flaechen.get(f.id)!.anschlussAn).toEqual([[oben.id]]);
+  });
+
+  it("nur 1,5 m Kontakt: weiter nicht angeschlossen", () => {
+    const { h, f } = mitFuge(15, false);
+    const an = analysiereHof(h, ctx);
+    expect(an.flaechen.get(f.id)!.erreichbar).toBe(0);
+    expect(an.fehler).toContainEqual({ code: "flaecheNichtErreichbar", bauteil: f.id });
+  });
+
+  it("West- und Ostende je nur teilweise gedeckt (1,5 m und 2 m): werden nicht zusammengezählt", () => {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 0, b: 4, t: 4 });
+    baue(h, k, "fahrweg", { x: 4, y: 0, b: 64, t: 4 });
+    // Gasse y 17,5 bis 21: Westen bis y 19, Osten ab y 19
+    baue(h, k, "fahrweg", { x: 16, y: 4, b: 4, t: 15 });
+    baue(h, k, "fahrweg", { x: 64, y: 4, b: 4, t: 27 });
+    const ost = baue(h, k, "fahrweg", { x: 60, y: 19, b: 4, t: 4 });
+    const f = baue(h, k, "stellflaeche", { x: 20, y: 4, b: 40, t: 17 }, SOLO_PLATZ);
+    const an = analysiereHof(h, ctx);
+    expect(an.verbunden.has(ost.id)).toBe(true);
+    expect(an.flaechen.get(f.id)!.erreichbar).toBe(0);
+  });
+
+  /** Wie `stapel`, der dritte Stichweg besteht aber aus zwei Teilen mit der Fuge bei y 55 (Gasse des Verbunds y 54 bis 57,5). */
+  function alterStand() {
+    const s = stapel(false);
+    baue(s.h, s.k, "fahrweg", { x: 8, y: 50, b: 4, t: 5 });
+    baue(s.h, s.k, "fahrweg", { x: 8, y: 55, b: 4, t: 4 });
+    return { ...s, h: ladeHof(serialisiereHof(s.h)) };
+  }
+
+  it("alter Spielstand, dessen Flächen jetzt verschmelzen würden: der Bus auf (12, 44) behält seinen Platz", () => {
+    const { h, a, b } = alterStand();
+    const belegt = [bus(1, 12, 44, b.id)];
+    // ohne Schutz verschmelzen die Flächen, und den Platz gibt es nicht mehr
+    expect(analysiereHof(h, ctx).verbundVon.get(b.id)!.teile).toEqual([a.id, b.id]);
+    expect(alleBusseHabenPlatz(h, analysiereHof(h, ctx), belegt, cfg)).toBe(false);
+    expect(schuetzeNachLaden(h, belegt, ctx)).toEqual([b.id]);
+    const an = analysiereHof(h, ctx);
+    expect(alleBusseHabenPlatz(h, an, belegt, cfg)).toBe(true);
+    expect(an.summe.flaechenplaetze).toBe(84);
+    // ein zweites Laden ändert nichts mehr
+    expect(schuetzeNachLaden(ladeHof(serialisiereHof(h)), belegt, ctx)).toEqual([]);
+  });
+
+  it("ein Bus ohne gültigen Platz verhindert den Schutz der übrigen nicht; ist nichts zu schützen, bleibt der Hof gleich", () => {
+    const verloren = bus(1, 13, 11, 1);
+    const { h, a, b } = alterStand();
+    verloren.platz.id = a.id;
+    expect(schuetzeNachLaden(h, [verloren, bus(2, 12, 44, b.id)], ctx)).toEqual([b.id]);
+    expect(alleBusseHabenPlatz(h, analysiereHof(h, ctx), [bus(2, 12, 44, b.id)], cfg)).toBe(true);
+    for (const belegt of [[], [verloren], [bus(3, 12, 10, a.id)]]) {
+      const x = alterStand().h, vorher = structuredClone(x);
+      expect(schuetzeNachLaden(x, belegt, ctx)).toEqual([]);
+      expect(x).toEqual(vorher);
+    }
   });
 });
 

@@ -4,6 +4,7 @@ import { jetztCivil } from "./calendar/civil";
 import type { KatalogErgebnis } from "./catalog/katalog";
 import type { OptionenErgebnis } from "./catalog/optionen";
 import { belegung, busMass, kreisVon, marktOptionen } from "./fleet/fuhrpark";
+import { schuetzeNachLaden } from "./fleet/plaetze";
 import { fortschreiben, starteMarkt, type SpielKontext } from "./game/spiel";
 import { oeffneFahrzeuge } from "./ui/fahrzeuge";
 import { oeffneFahrzeugmarkt } from "./ui/fahrzeugmarkt";
@@ -202,6 +203,8 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
   };
   // Neues Spiel: Gebrauchtmarkt füllen; ein geladener Stand bringt seine Angebote mit
   if (!weiter) starteMarkt(sp, spielKontext);
+  // Geladener Stand: Busse auf Stellplatzflächen behalten ihren Platz, auch wenn Flächen heute anders verschmelzen (A3d-17)
+  else if (sp.betriebshof) schuetzeNachLaden(sp.betriebshof, belegung(sp.fuhrpark, modelle), hofKontext);
 
   // Simulations-Worker: bekommt das Straßennetz einmal und rechnet Linien ohne Netzzugriff (Kriterium 13)
   const basisZeit = sp.zeit;

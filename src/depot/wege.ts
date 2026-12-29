@@ -86,17 +86,19 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
   const verbundenPaar = new Set<string>();
   for (const [id, ns] of a.fahrNachbarn) for (const n of ns) verbundenPaar.add(`${id},${n}`);
   // Angeschlossene Gassen der Stellplatzflächen sind befahrbar (A3d-16): Zellen, deren Mitte in der Gasse liegt; eigene
-  // Kennungen oberhalb aller Bauteil-Ids, Übergang nur zur Fahrfläche, an der die Gasse hängt
+  // Kennungen oberhalb aller Bauteil-Ids, Übergang nur zu den Fahrflächen, an denen die Gasse hängt
   const gassenZellen = new Map<string, number>();
   let naechste = Math.max(hof.naechsteId, ...hof.bauteile.map((b) => b.id + 1));
   for (const fl of a.flaechen.values())
     fl.muster.gassen.forEach((g, gi) => {
       const an = fl.anschlussAn[gi];
-      if (an === null) return;
+      if (!an.length) return;
       const kennung = naechste++;
       gassenZellen.set(`${fl.id}:${gi}`, kennung);
-      verbundenPaar.add(`${kennung},${an}`);
-      verbundenPaar.add(`${an},${kennung}`);
+      for (const id of an) {
+        verbundenPaar.add(`${kennung},${id}`);
+        verbundenPaar.add(`${id},${kennung}`);
+      }
       for (let j = Math.max(0, Math.round(g.y - f.y - 0.5)); j < H; j++) {
         const mj = f.y + j + 0.5;
         if (mj < g.y - 1e-9) continue;

@@ -176,6 +176,29 @@ export function schuetzeBelegte(
 }
 
 /**
+ * Schutz nach dem Laden eines Spielstands (A3d-17): Rechnet das Spiel Anschluss oder Verschmelzen heute anders als beim
+ * Speichern, behalten die Busse ihren Platz, indem Teile eigenständig werden. Busse, denen das nicht hilft, bleiben
+ * außer Betracht und verhindern den Schutz der übrigen nicht. Liefert die neu getrennten Teile.
+ */
+export function schuetzeNachLaden(hof: Betriebshof, belegung: Belegung[], ctx: HofKontext): number[] {
+  if (!belegung.length) return [];
+  let getrennt = schuetzeBelegte(hof, belegung, ctx);
+  if (!getrennt) {
+    // Nicht alle sind zu schützen: Busse mit gültigem Platz zuerst, dann jeden weiteren, der sich dazu schützen lässt
+    const a = analysiereHof(hof, ctx);
+    const hatPlatz = (b: Belegung) => platzFrei(hof, a, belegung, b.mass, b.platz, ctx.cfg, b.busId);
+    const geschuetzt = belegung.filter(hatPlatz);
+    getrennt = [];
+    for (const b of belegung.filter((x) => !hatPlatz(x))) {
+      const ids = schuetzeBelegte(hof, [...geschuetzt, b], ctx);
+      if (ids) (geschuetzt.push(b), (getrennt = ids));
+    }
+  }
+  trenneTeile(hof, getrennt);
+  return getrennt;
+}
+
+/**
  * Bauen im Editor mit Schutz der belegten Plätze (A3d-17), für jeden Bauteiltyp: Auch ein Fahrweg kann Flächen
  * verschmelzen lassen. Verlöre ein Bus seinen Platz, bleiben Teile eigenständig, zuerst das neue; hilft das nicht, wird
  * nicht gebaut. Busse, die schon vorher keinen gültigen Platz hatten, zählen dabei nicht. Ein Teil unter dem Mindestmaß

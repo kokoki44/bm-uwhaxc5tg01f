@@ -19,10 +19,10 @@ export interface FlaechenInfo {
   id: number;
   rechteck: Rechteck;
   muster: FlaechenMuster;
-  /** Je Gasse: liegt an mindestens einem Ende über die ganze Gassenbreite ein erreichbares Tor oder ein Fahrweg? */
+  /** Je Gasse: liegen an mindestens einem Ende über die ganze Gassenbreite erreichbare Tore oder Fahrwege? */
   angeschlossen: boolean[];
-  /** Fahrfläche (Tor oder Fahrweg) je angeschlossener Gasse, an der sie hängt; sonst null. */
-  anschlussAn: (number | null)[];
+  /** Fahrflächen (Tor oder Fahrweg) je Gasse, an denen sie hängt; mehrere, wenn sie an einer Fuge endet; leer ohne Anschluss. */
+  anschlussAn: number[][];
   /** Erreichbare Plätze (Platz an einer angeschlossenen Gasse). */
   erreichbar: number;
 }
@@ -161,10 +161,11 @@ const gleicheFlaeche = (a: Bauteil, b: Bauteil) =>
   (a.typ !== "stellflaeche" || (a.platzKurzM === b.platzKurzM && a.platzLangM === b.platzLangM && a.aufstellung === b.aufstellung));
 
 /**
- * Fahrfläche je Gasse, an der die Gasse angeschlossen ist (A3d-10): an einem ihrer Enden über die ganze Gassenbreite ein
- * erreichbares Tor oder ein Fahrweg; sonst null.
+ * Fahrflächen je Gasse, an denen die Gasse angeschlossen ist (A3d-10): an einem ihrer Enden über die ganze Gassenbreite
+ * ein erreichbares Tor oder ein Fahrweg, oder mehrere aneinanderstoßende, die das Ende zusammen decken. Die beiden Enden
+ * zählen nie zusammen. Leere Liste: nicht angeschlossen.
  */
-function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bauteil[]): (number | null)[] {
+function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bauteil[]): number[][] {
   return muster.gassen.map((g) => {
     const enden: Seite[] = g.b >= g.t ? ["w", "o"] : ["n", "s"];
     const breite = g.b >= g.t ? g.t : g.b;
@@ -172,7 +173,12 @@ function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bautei
       const k = kontakt(g, x);
       return !!k && enden.includes(k.seite) && k.bis - k.von >= breite - 1e-6;
     });
-    return d ? d.id : null;
+    if (d) return [d.id];
+    for (const s of enden) {
+      const am = fahrErreichbar.map((x) => ({ id: x.id, k: kontakt(g, x) })).filter((x) => x.k?.seite === s);
+      if (vereinige(am.map((x) => [x.k!.von, x.k!.bis])).some(([von, bis]) => bis - von >= breite - 1e-6)) return am.map((x) => x.id);
+    }
+    return [];
   });
 }
 
@@ -180,7 +186,7 @@ function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bautei
 function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): { alle: number; erreichbar: number } {
   const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
   const an = gassenAnschluss(m, fahrErreichbar);
-  return { alle: m.plaetze.length, erreichbar: m.plaetze.filter((pl) => an[pl.gasse] !== null).length };
+  return { alle: m.plaetze.length, erreichbar: m.plaetze.filter((pl) => an[pl.gasse].length > 0).length };
 }
 
 /**
@@ -607,8 +613,8 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     if (!BUSANLAGE.includes(v.typ) || v.teile.length < 2) continue;
     if (verbundZufahrt(v.teile.map((id) => alle.find((b) => b.id === id)!), zugang) >= cfg.zufahrtMinM - EPS) for (const id of v.teile) verbunden.add(id);
   }
-  // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden über die ganze Gassenbreite ein
-  // erreichbares Tor oder ein Fahrweg liegt. Plätze an angeschlossenen Gassen sind erreichbar.
+  // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden über die ganze Gassenbreite
+  // erreichbare Tore oder Fahrwege liegen. Plätze an angeschlossenen Gassen sind erreichbar.
   // Gründe für "nicht verschmolzen" (Hinweis im Editor): eigenständig (A3d-17), andere Einstellungen, Form oder Plätze (A3d-9a)
   const nichtVerschmolzenGrund = new Map<number, "form" | "einstellungen" | "belegt">();
   for (const id of nichtVerschmolzen) nichtVerschmolzenGrund.set(id, "form");
@@ -626,7 +632,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const e = teile[0];
     const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
     const anschlussAn = gassenAnschluss(muster, fahrErreichbar);
-    const angeschlossen = anschlussAn.map((x) => x !== null);
+    const angeschlossen = anschlussAn.map((x) => x.length > 0);
     const erreichbar = muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length;
     flaechen.set(v.id, { id: v.id, rechteck, muster, angeschlossen, anschlussAn, erreichbar });
     if (erreichbar > 0) {
@@ -664,7 +670,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   for (const id of ohneWendemoeglichkeit(fahrErreichbar, nachbarn, torSeite, f, cfg)) {
     const d = fahrErreichbar.find((x) => x.id === id)!;
     // Nur Fahrwege, an denen Bus-Plätze liegen (Stellplätze, Ladeplätze, Hallen mit Zufahrt über diesen Weg)
-    const mitPlaetzen = [...flaechen.values()].some((fl) => fl.anschlussAn.includes(id)) || alle.some((b) => {
+    const mitPlaetzen = [...flaechen.values()].some((fl) => fl.anschlussAn.some((an) => an.includes(id))) || alle.some((b) => {
       if (!(BUSPLATZ.includes(b.typ) || b.typ === "halle") || !verbunden.has(b.id)) return false;
       const k = kontakt(b, d);
       return !!k && k.bis - k.von >= Math.min(cfg.zufahrtMinM, kleinsterBus(ctx.busse).breiteM) - EPS;
