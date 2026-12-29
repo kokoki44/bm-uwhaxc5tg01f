@@ -327,14 +327,14 @@ export function planKaufeZu(plan: HofPlan, k: PlanKontext, s: Seite, m: number):
 /** Platzgröße oder Aufstellung ändern, kostenlos. Vor weniger Plätzen warnt der Editor mit `planeFlaechenAenderung(plan.hof, …)`. */
 export function planAendereFlaeche(
   plan: HofPlan, k: PlanKontext, id: number, wahl: FlaechenWahl,
-): ({ ok: true } & SchrittFolgen) | { ok: false; fehler: "unbekannt" | "belegterPlatz" | "ladestation" | "keinPlatz" } {
+): ({ ok: true } & SchrittFolgen) | { ok: false; fehler: "unbekannt" | "belegterPlatz" | "ladestation" | "keinPlatz" | "zuKlein" } {
   const folge = planeFlaechenAenderung(plan.hof, id, wahl, k.ctx);
   if (!folge) return { ok: false, fehler: "unbekannt" };
   return schritt(plan, k.ctx.cfg, (davor) => {
     const belegt = geplanteBelegung(plan, k);
     // Der Grund "Bus oder Ladestation verlöre den Platz" geht vor
     if (!aendereFlaeche(structuredClone(plan.hof), id, wahl, belegt, k.ctx)) return { ok: false, fehler: aendereFlaeche(ohneStationen(plan.hof), id, wahl, belegt, k.ctx) ? "ladestation" : "belegterPlatz" };
-    if (folge.gesperrt) return { ok: false, fehler: "keinPlatz" };
+    if (folge.gesperrt) return { ok: false, fehler: folge.zuKlein ? "zuKlein" : "keinPlatz" };
     aendereFlaeche(plan.hof, id, wahl, belegt, k.ctx);
     return { ok: true, ...loese(plan, k, davor, belegt) };
   });

@@ -415,6 +415,7 @@
   "editor.flaeche.bisher": "Bisherige Größe ({l} × {b} m)",
   "editor.flaeche.aendernJa": "Ja, trotzdem ändern",
   "editor.flaeche.aendernKeinPlatz": "{name} lässt sich nicht ändern: Danach gäbe es dort keinen erreichbaren Platz mehr. Bitte eine kleinere Platzgröße oder die andere Aufstellung wählen, oder vorher einen Fahrweg ans Ende der neuen Fahrgassen bauen.",
+  "editor.flaeche.aendernZuKlein": "{name} lässt sich nicht ändern: Danach stünde ein Teil dieser oder einer angrenzenden Fläche allein, das kleiner als das Mindestmaß ist. Bitte zuerst dieses Teil abreißen.",
   "editor.flaeche.wenigerPlaetze": "Weniger Plätze durch die Änderung. Plätze: {vorher}, danach {nachher}.",
   "editor.flaeche.wenigerErreichbar": "Weniger Plätze durch die Änderung. Plätze: {vorher}, danach {nachher}. Davon erreichbar: {erreichbarVorher}, danach {erreichbarNachher}.",
   "editor.nichtVerschmolzen.belegtStation": "Nicht verschmolzen: Sonst würden Plätze mit Bus oder Ladestation ihre Lage ändern oder Plätze wegfallen.",

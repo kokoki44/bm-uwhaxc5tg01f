@@ -956,7 +956,7 @@ export function oeffneEditor(k: EditorKontext): void {
       if (!fl.angeschlossen[pl.gasse]) out.push(h("p", { class: "warnung", text: t("station.nichtErreichbar", { nr }) }));
       out.push(...stationsAuswahl({ x: pl.x, y: pl.y }, t("platz.flaeche", { flaeche: verbundId, nr }), stationAmPlatz(fl, pl)));
     }
-    // Platzgröße oder Aufstellung ändern: gesperrt, wenn ein Bus seinen Platz verlöre oder kein Platz bliebe; bei weniger
+    // Platzgröße oder Aufstellung ändern: gesperrt, wenn ein Bus seinen Platz verlöre, kein Platz bliebe oder ein zu kleines Teil allein stünde; bei weniger
     // Plätzen erst nach einer Bestätigung (A3d-13). Die aktuelle Größe ist vorausgewählt (A3d-7).
     const groessen = platzGroessen();
     const istAktuell = (g: { wahl: Omit<FlaechenWahl, "aufstellung"> }) => Math.abs(g.wahl.platzKurzM - b.platzKurzM!) < 1e-6 && Math.abs(g.wahl.platzLangM - b.platzLangM!) < 1e-6;
@@ -974,7 +974,7 @@ export function oeffneEditor(k: EditorKontext): void {
     const neueWahl = (): FlaechenWahl => ({ ...groessen.find((x) => x.wert === neuGroesse.value)!.wahl, aufstellung: neuAufstellung.value as Aufstellung });
     const aendere = () => {
       const e = planAendereFlaeche(plan, planKontext, b.id, neueWahl());
-      if (!e.ok) return melde(t(e.fehler === "keinPlatz" ? "editor.flaeche.aendernKeinPlatz" : e.fehler === "ladestation" ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
+      if (!e.ok) return melde(t(e.fehler === "keinPlatz" ? "editor.flaeche.aendernKeinPlatz" : e.fehler === "zuKlein" ? "editor.flaeche.aendernZuKlein" : e.fehler === "ladestation" ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
       ausgewaehlterPlatz = null;
       aenderung(t("editor.flaeche.geaendert", { name: bezeichnung(b) }), e);
     };
@@ -983,7 +983,7 @@ export function oeffneEditor(k: EditorKontext): void {
       // Belegte Plätze zuerst prüfen, an einer Kopie
       if (!aendereFlaeche(structuredClone(hof), b.id, neueWahl(), belegt, k.ctx))
         return melde(t(aendereFlaeche(ohneStationen(hof), b.id, neueWahl(), belegt, k.ctx) ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
-      if (folge.gesperrt) return melde(t("editor.flaeche.aendernKeinPlatz", { name: bezeichnung(b) }));
+      if (folge.gesperrt) return melde(t(folge.zuKlein ? "editor.flaeche.aendernZuKlein" : "editor.flaeche.aendernKeinPlatz", { name: bezeichnung(b) }));
       if (!folge.warnen) return aendere();
       const { vorher, nachher } = folge;
       const alleErreichbar = vorher.alle === vorher.erreichbar && nachher.alle === nachher.erreichbar;

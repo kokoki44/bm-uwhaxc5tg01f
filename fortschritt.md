@@ -282,6 +282,7 @@ Nach Kokos freigegebenem Plan vom 29.12.2026, je Schritt ein Commit mit Tests:
 3. Sofort speichern: Kauf, Verkauf, Umsetzen, Lackieren, Inspektion, Grundstückskauf und die Zuordnung eines Busses zu einer Linie stehen sofort im Spielstand, je Aktion mit einem Speichern. Der Takt von 10 s und das Speichern beim Verlassen bleiben.
 4. Zerfallene Fläche: Ein Bus gehört zu dem Teil, auf dem sein Platz an derselben Stelle liegt (A3d-17), im Plan mit Meldung und erst mit dem Kauf, bei älteren Ständen nach dem Laden. Er steht nicht mehr ohne Platz da und sperrt keinen Abriss anderer Teile. Ladestationen waren nicht betroffen.
 5. Anbau zur L-Form: Gehen durch einen Bau erreichbare Abstellplätze verloren, zum Beispiel 34 auf 0, nennt der Editor beide Zahlen und baut erst nach "Ja, trotzdem bauen" (A3d-17). Eigene Plätze des neuen Teils verdecken den Verlust nicht. Gilt für jedes Bauteil, beim Ziehen, beim Klick und bei "Bauen mit Eingabe".
+6. Zu kleines Reststück: Bliebe nach einer neuen Platzgröße oder Aufstellung ein Teil unter dem Mindestmaß allein übrig, ist die Änderung gesperrt, mit eigenem Grund wie beim Teilabriss (A3d-13). Das gilt auch für Teile am Nachbarn, nicht für solche, die schon vorher allein standen.
 
 ## Merkposten für spätere Etappen
 

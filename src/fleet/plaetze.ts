@@ -1,6 +1,6 @@
 import type { BetriebshofConfig } from "../config";
 import {
-  analysiereHof, analysierePlaetze, hallenPlaetzeImVerbund, hallenStreifenImVerbund, type AnalyseSpeicher, type HallenStreifen, type HofAnalyse, type HofSumme, type PlatzAnalyse,
+  analysiereHof, analysierePlaetze, hallenPlaetzeImVerbund, hallenStreifenImVerbund, mindestmassImVerbund, type AnalyseSpeicher, type HallenStreifen, type HofAnalyse, type HofSumme, type PlatzAnalyse,
 } from "../depot/analyse";
 import {
   bauen, flaechenTeilAn, passtBus, platzbedarf, setzeStationen, unterMindestmass, zukaufen, type Bauteil, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
@@ -633,11 +633,13 @@ export interface PlatzZahl {
  * und dazu jede Fläche, deren Verbund sich durch die Änderung anders zusammensetzt. Ein Nachbar, mit dem die Fläche
  * verschmilzt oder der zerfällt, steht so auf beiden Seiten.
  * `gesperrt`: Auf den Flächen, zu denen die geänderten Teile danach gehören, passt kein Platz mehr hinein, oder es ist
- * keiner mehr erreichbar, obwohl es vorher welche gab. `warnen`: Eine der Zahlen sinkt. Busse prüft `aendereFlaeche`.
+ * keiner mehr erreichbar, obwohl es vorher welche gab. Mit `zuKlein` ist der Grund ein anderer: Ein Teil unter dem
+ * Mindestmaß stünde danach allein (A3d-19), auch eines aus dem Verbund eines Nachbarn; stand es schon vorher allein, sperrt
+ * es nicht. `warnen`: Eine der Zahlen sinkt. Busse prüft `aendereFlaeche`.
  */
 export function planeFlaechenAenderung(
   hof: Betriebshof, bauteilId: number, wahl: FlaechenWahl, ctx: HofKontext,
-): { vorher: PlatzZahl; nachher: PlatzZahl; gesperrt: boolean; warnen: boolean } | null {
+): { vorher: PlatzZahl; nachher: PlatzZahl; gesperrt: boolean; zuKlein?: true; warnen: boolean } | null {
   const a = analysierePlaetze(hof, ctx);
   const v = a.verbundVon.get(bauteilId);
   if (!v || v.typ !== "stellflaeche") return null;
@@ -650,8 +652,10 @@ export function planeFlaechenAenderung(
   const betroffen = hof.bauteile.filter((b) => b.typ === "stellflaeche" && (v.teile.includes(b.id) || teile(a, b.id) !== teile(n, b.id))).map((b) => b.id);
   const vorher = zaehle(a, betroffen), nachher = zaehle(n, betroffen);
   const eigenVorher = zaehle(a, v.teile), eigenNachher = zaehle(n, v.teile);
-  const gesperrt = eigenNachher.alle === 0 || (eigenVorher.erreichbar > 0 && eigenNachher.erreichbar === 0);
-  return { vorher, nachher, gesperrt, warnen: !gesperrt && (nachher.alle < vorher.alle || nachher.erreichbar < vorher.erreichbar) };
+  const keinPlatz = eigenNachher.alle === 0 || (eigenVorher.erreichbar > 0 && eigenNachher.erreichbar === 0);
+  const passt = (an: PlatzAnalyse, id: number) => mindestmassImVerbund("stellflaeche", an.verbundVon.get(id)!.teile.map((x) => hof.bauteile.find((b) => b.id === x)!), ctx);
+  const zuKlein = !keinPlatz && betroffen.some((id) => !passt(n, id) && passt(a, id)), gesperrt = keinPlatz || zuKlein;
+  return { vorher, nachher, gesperrt, ...(zuKlein ? { zuKlein } : {}), warnen: !gesperrt && (nachher.alle < vorher.alle || nachher.erreichbar < vorher.erreichbar) };
 }
 
 /** Ist der Platz für diesen Bus frei und passend? */
