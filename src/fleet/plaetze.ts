@@ -156,6 +156,33 @@ function platzImMuster(a: PlatzAnalyse, p: PlatzRef): FlaechenPlatz | undefined 
   return fl && platzAn(fl.muster, p.x, p.y);
 }
 
+/**
+ * Zerfallene Fläche (A3d-17): Gibt es den Platz eines Busses auf seiner Fläche nicht mehr, wohl aber an derselben Stelle auf
+ * einem anderen Teil, gehört der Bus zu diesem Teil. Er zieht nicht um. Verlangt sind dieselbe Nordwestecke, Größe und
+ * Ausrichtung; `vorher` nennt den bisherigen Platz. Ist er nicht mehr bekannt (alter Stand, schon zerfallen), genügt die
+ * gleiche Platzgröße beider Teile; `teile` enthält das bisherige, auch wenn der Plan es abreißt. Erreichbar sein muss der Platz nicht, ein belegter wird nicht noch einmal vergeben.
+ * Ladestationen brauchen das nicht: Sie stehen immer in dem Teil, in dem ihre Ecke liegt. Liefert die neuen Bezüge je Bus.
+ */
+export function ordneZu(
+  hof: Betriebshof, a: PlatzAnalyse, belegung: readonly Belegung[], cfg: BetriebshofConfig, vorher: (b: Belegung) => Rechteck | undefined = () => undefined,
+  teile: readonly Bauteil[] = hof.bauteile,
+): Map<number, PlatzRef> {
+  const neu = new Map<number, PlatzRef>();
+  for (const b of [...belegung].sort((p, q) => p.busId - q.busId)) {
+    if (b.platz.art !== "flaeche" || istStation(b.busId) || platzImMuster(a, b.platz)) continue;
+    const { x, y, id } = b.platz, teil = flaechenTeilAn(hof, x, y);
+    if (!teil) continue;
+    const ref: PlatzRef = { art: "flaeche", id: teil.id, x, y }, pl = platzImMuster(a, ref), alt = vorher(b), bisher = teile.find((t) => t.id === id);
+    const gleichGross = alt && pl ? Math.abs(alt.b - pl.b) < 1e-6 && Math.abs(alt.t - pl.t) < 1e-6 : bisher?.platzKurzM === teil.platzKurzM && bisher?.platzLangM === teil.platzLangM;
+    if (!pl || !gleichGross || !passtBus(b.mass, pl, cfg)) continue;
+    if (!belegung.some((o) => o.busId !== b.busId && !istStation(o.busId) && gleicherPlatz(neu.get(o.busId) ?? o.platz, ref, a))) neu.set(b.busId, ref);
+  }
+  return neu;
+}
+
+/** Platz im Muster, auf dem der Bus steht (für `ordneZu`). */
+export const platzVon = (a: PlatzAnalyse, p: PlatzRef): Rechteck | undefined => platzImMuster(a, p);
+
 /** Nummer eines Flächenplatzes (Anzeige), oder null, wenn es ihn im aktuellen Muster nicht gibt. */
 export const platzNummer = (a: PlatzAnalyse, p: PlatzRef): number | null => platzImMuster(a, p)?.nr ?? null;
 
@@ -365,11 +392,15 @@ function schuetzeMoeglichst(hof: Betriebshof, gueltige: Belegung[], wartende: re
  * nichts hilft, bleiben außer Betracht und verhindern den Schutz der übrigen nicht. Liefert die neu getrennten Teile.
  * Für eine Ladestation genügt es, dass es ihren Platz noch gibt (A3d-25). Lässt sich keiner halten, bleibt sie gespeichert,
  * zählt aber nicht.
+ * Zuerst wechseln Busse, deren Fläche schon zerfallen war, zu dem Teil unter ihrem Platz (`ordneZu`). Das ändert `platz` der
+ * Belegung an Ort und Stelle, im gebauten Hof ist es der Platz des Busses selbst.
  */
 export function schuetzeNachLaden(hof: Betriebshof, belegung: Belegung[], ctx: HofKontext): number[] {
   const stationen = stationsBelegung(hof).map((b): Wartend => ({ ...b, mit: new Set() }));
   if (!belegung.length && !stationen.length) return [];
   const speicher: AnalyseSpeicher = new Map();
+  const zuordnung = ordneZu(hof, analysierePlaetze(hof, ctx, speicher), belegung, ctx.cfg);
+  for (const b of belegung) Object.assign(b.platz, zuordnung.get(b.busId));
   let schutz = schuetzeBelegte(hof, belegung, ctx, undefined, undefined, stationen, speicher);
   if (!schutz) {
     // Nicht alle sind zu schützen: Busse mit gültigem Platz zuerst, dann jeden weiteren, der sich dazu schützen lässt

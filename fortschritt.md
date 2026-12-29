@@ -280,6 +280,7 @@ Nach Kokos freigegebenem Plan vom 29.12.2026, je Schritt ein Commit mit Tests:
 1. Altes Tor nach einem Zukauf: Liegt es nicht mehr am Rand, lässt es sich im Plan abreißen, solange es den Platz jedes wartenden Busses noch gibt (A3d-13). Gekauft wird erst, wenn alle Busse wieder Zufahrt haben. Ein Tor in Betrieb bleibt gesperrt. Dazu ein Spielstand aus der Fassung davor als Testdatei: Er belegt in den nächsten Schritten, dass alte Stände unverändert laden.
 2. Ziehen mit der Maus: In der Draufsicht wird kein Text mehr markiert, auch nicht, wenn das Ziehen auf einer Beschriftung beginnt oder über den Rand hinausgeht. Pfeiltasten, Zoom und die Übernahme von Eingabefeldern arbeiten weiter, in allen anderen Bereichen bleibt Text markierbar.
 3. Sofort speichern: Kauf, Verkauf, Umsetzen, Lackieren, Inspektion, Grundstückskauf und die Zuordnung eines Busses zu einer Linie stehen sofort im Spielstand, je Aktion mit einem Speichern. Der Takt von 10 s und das Speichern beim Verlassen bleiben.
+4. Zerfallene Fläche: Ein Bus gehört zu dem Teil, auf dem sein Platz an derselben Stelle liegt (A3d-17), im Plan mit Meldung und erst mit dem Kauf, bei älteren Ständen nach dem Laden. Er steht nicht mehr ohne Platz da und sperrt keinen Abriss anderer Teile. Ladestationen waren nicht betroffen.
 
 ## Merkposten für spätere Etappen
 

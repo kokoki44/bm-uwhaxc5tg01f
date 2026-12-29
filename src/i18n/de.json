@@ -282,6 +282,8 @@
   "editor.abgerissen": "{name}: Abriss geplant, Erstattung {erstattung} beim Kauf.",
   "editor.umgesetzt": "{n} Busse wurden auf andere Plätze umgesetzt.",
   "editor.umgesetztEins": "1 Bus wurde auf einen anderen Platz umgesetzt.",
+  "editor.zugeordnet": "Eine Stellplatzfläche ist in Teile zerfallen. {n} Busse gehören jetzt zu dem Teil, auf dem ihr Platz liegt, und bleiben stehen.",
+  "editor.zugeordnetEins": "Eine Stellplatzfläche ist in Teile zerfallen. 1 Bus gehört jetzt zu dem Teil, auf dem sein Platz liegt, und bleibt stehen.",
   "station.einbauen": "Ladestation einbauen ({kosten})",
   "station.behalten": "Ladestation behalten (kostenlos)",
   "station.ausbauen": "Ladestation ausbauen (Erstattung {erstattung})",

@@ -487,6 +487,9 @@ export function oeffneEditor(k: EditorKontext): void {
     return [t(s.entfernt === 1 ? "station.halleEntfaelltEine" : "station.halleEntfallen", { n: s.entfernt, erstattung })];
   };
 
+  /** Zerfallene Fläche: Busse, die jetzt zu einem anderen Teil gehören (A3d-17). */
+  const zuordnungTexte = ({ zugeordnet: n }: SchrittFolgen): string[] => (n ? [t(n === 1 ? "editor.zugeordnetEins" : "editor.zugeordnet", { n })] : []);
+
   /** Sichtbare Folgen gelöster Merkmale (A3d-17). */
   const geloestTexte = (g: Geloest): string[] => [
     ...g.verschmolzen.map((id) => {
@@ -513,7 +516,7 @@ export function oeffneEditor(k: EditorKontext): void {
    */
   function aenderung(text?: string, folgen?: SchrittFolgen, erstattungGenannt = false, ausFeld?: HTMLInputElement) {
     rechne();
-    const texte = [...(text ? [text] : []), ...(folgen ? [...hallenTexte(folgen, erstattungGenannt), ...schutzTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
+    const texte = [...(text ? [text] : []), ...(folgen ? [...hallenTexte(folgen, erstattungGenannt), ...schutzTexte(folgen), ...zuordnungTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
     if (texte.length) melde(texte.join(" "), true);
     frageVerwerfen(false);
     if (ausFeld) zeichneNachFeld(ausFeld);
