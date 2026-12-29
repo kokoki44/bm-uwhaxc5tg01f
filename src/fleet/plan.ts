@@ -1,11 +1,11 @@
-import type { BetriebshofConfig, GrundstueckConfig } from "../config";
+import { config, type BetriebshofConfig, type GrundstueckConfig } from "../config";
 import {
   aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, loeseMerkmale, ohneStationen, planeAbriss, planeFlaechenAenderung, platzFrei, wendeAbrissAn, zukaufenMitBelegung,
   type Belegung, type Geloest, type PlatzRef, type Schutz,
 } from "./plaetze";
 import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse } from "../depot/analyse";
 import {
-  abreissen, baueLadestation, baueLadestationAus, flaechenTeilAn, hatStation, ladeHof, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type Ladestation, type StationsOrt, type ZukaufFehler,
+  abreissen, baueLadestation, baueLadestationAus, flaechenTeilAn, hatStation, ladeHof, pruefeWachstum, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type Ladestation, type StationsOrt, type ZukaufFehler,
 } from "../depot/hof";
 import { enthaelt, flaecheM2, ueberlappt, type Rechteck, type Seite } from "../depot/rechteck";
 import { hallenVerbuende, hoechstensStationen, ordneHallenStationen, setzeHallenStationen } from "../depot/hallenstationen";
@@ -109,7 +109,9 @@ export const planOffen = (plan: HofPlan, gebaut: Betriebshof): boolean => plan.s
 
 /**
  * Gehört der Plan zu diesem gebauten Hof? Nein, wenn der Hof am Plan vorbei bebaut, abgerissen oder erweitert wurde: Dann
- * könnte dieselbe Id zwei verschiedene Teile meinen, und die Kosten wären falsch. Auch der Preis des Zukaufs muss stimmen.
+ * könnte dieselbe Id zwei verschiedene Teile meinen, und die Kosten wären falsch. Auch der Preis des Zukaufs muss stimmen,
+ * und Grundstück und neue Teile müssen so liegen, wie es Zukauf und Bau erlauben. Das Mindestmaß zählt dabei nicht: Nach
+ * einem Abriss darf ein Anbau kleiner stehen, als er allein gebaut werden dürfte (A3d-19).
  */
 export function passtZumHof(plan: HofPlan, gebaut: Betriebshof): boolean {
   const { basis, hof } = plan, g = hof.grundstueck, alt = gebaut.grundstueck;
@@ -119,13 +121,14 @@ export function passtZumHof(plan: HofPlan, gebaut: Betriebshof): boolean {
   const meter = g.flaeche.b - alt.flaeche.b + g.flaeche.t - alt.flaeche.t;
   const soll = (flaecheM2(g.flaeche) - flaecheM2(alt.flaeche)) * alt.preisEurM2;
   if (Math.abs(g.kaufpreisEur - alt.kaufpreisEur - soll) > 0.005 * meter + 1e-4) return false;
+  if (!gleich(g.flaeche, alt.flaeche) && pruefeWachstum(alt.flaeche, g.flaeche, config.grundstueck)) return false;
   const vorher = new Map(gebaut.bauteile.map((b) => [b.id, b]));
   // Eine Ladestation mit einer Id von vor dem Plan muss gekauft sein, sonst wäre sie geschenkt
   const gekauft = gekaufteStationen(gebaut), inHallen = gekaufteInHallen(gebaut);
   if (hof.bauteile.some((b) => b.stationen?.some((s) => s.id < basis.naechsteId && !gekauft.has(s.id)) || b.hallenStationen?.some((id) => id < basis.naechsteId && !inHallen.has(id)))) return false;
   return hof.bauteile.every((b) => {
     const v = vorher.get(b.id);
-    return b.id < basis.naechsteId ? !!v && gleicheLage(b, v) : [b.x, b.y, b.b, b.t].every(Number.isInteger);
+    return b.id < basis.naechsteId ? !!v && gleicheLage(b, v) : [b.x, b.y, b.b, b.t].every(Number.isInteger) && b.b > 0 && b.t > 0 && enthaelt(g.flaeche, b) && !hof.bauteile.some((x) => x !== b && ueberlappt(x, b));
   });
 }
 
@@ -240,7 +243,8 @@ export function planReisseAb(
   if (!hof.bauteile.some((b) => b.id === id)) return { ok: false, fehler: "unbekannt" };
   const belegt = geplanteBelegung(plan, k);
   const abriss = planeAbriss(hof, id, belegt, k.ctx);
-  if (!abriss) return { ok: false, fehler: planeAbriss(ohneStationen(hof), id, belegt, k.ctx) ? "ladestation" : "belegterPlatz" };
+  // Ohne Station auf einer Fläche liegt es immer an einem Bus
+  if (!abriss) return { ok: false, fehler: hof.bauteile.some((b) => b.stationen?.length) && planeAbriss(ohneStationen(hof), id, belegt, k.ctx) ? "ladestation" : "belegterPlatz" };
   if (!teilabrissLaesstMindestmass(hof, id, k.ctx)) return { ok: false, fehler: "zuKlein" };
   return schritt(plan, k.ctx.cfg, (davor) => {
     for (const [busId, nach] of abriss.umzug) {

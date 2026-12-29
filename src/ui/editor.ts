@@ -67,7 +67,7 @@ interface Zeigerort {
   clientY: number;
 }
 
-let offen: { el: HTMLElement; schliessen(): void; kontoAnzeigen(): void } | null = null;
+let offen: { el: HTMLElement; schliessen(): void; aktualisiere(): void } | null = null;
 
 export function editorOffen(): boolean {
   return offen !== null;
@@ -77,9 +77,9 @@ export function schliesseEditor(): void {
   offen?.schliessen();
 }
 
-/** Nach einer Buchung aus dem Spiel: "Kontostand danach" und die Kaufsperre im offenen Editor folgen dem Konto. */
-export function aktualisiereEditorKonto(): void {
-  offen?.kontoAnzeigen();
+/** Nach einer Buchung oder einer Änderung am Fuhrpark außerhalb des Editors: Kosten, Kaufsperre und gezeichnete Busse folgen. */
+export function aktualisiereEditor(): void {
+  offen?.aktualisiere();
 }
 
 /** Text zur Kapazität eines Bauteils. */
@@ -295,16 +295,25 @@ export function oeffneEditor(k: EditorKontext): void {
   const el = h("section", { id: "editor", "data-testid": "editor", "aria-label": t("editor.titel") }, links, mitte, rechts, planLeiste);
   document.body.append(el);
   document.body.classList.add("im-editor");
+  // Solange eine Taste gedrückt ist, wartet das Neuzeichnen der rechten Spalte (siehe zeichneInfoDanach)
+  el.addEventListener("pointerdown", (e) => (gedrueckt = e.button === 0), true);
+  const losgelassen = ["pointerup", "pointercancel", "contextmenu"] as const;
+  for (const typ of losgelassen) document.addEventListener(typ, losgelassenDanach, true);
   offen = {
     el,
     schliessen() {
       groesse.disconnect();
+      for (const typ of losgelassen) document.removeEventListener(typ, losgelassenDanach, true);
+      infoOffen = false;
       el.remove();
       document.body.classList.remove("im-editor");
       offen = null;
       k.geschlossen();
     },
-    kontoAnzeigen: () => zeichnePlan(),
+    aktualisiere() {
+      if (fuhrparkStand() !== gezeichneterFuhrpark) zeichneFuhrpark();
+      zeichnePlan();
+    },
   };
 
   /** Fragt vor dem Verwerfen nach oder nimmt die Frage zurück. */
@@ -332,9 +341,9 @@ export function oeffneEditor(k: EditorKontext): void {
   function bestaetigeKauf() {
     const e = kaufePlan(plan, k.spiel, k.spiel.fuhrpark.busse, planKontext);
     if (!e.ok) return zeichnePlan();
-    k.kontoGeaendert();
     const s = e.kosten.summeEur;
     planErsetzt(s === 0 ? t("plan.gekauftOhne") : t(s > 0 ? "plan.gekauft" : "plan.gekauftGutschrift", { betrag: euro(Math.abs(s)) }));
+    k.kontoGeaendert();
     behalteFokus(kaufKnopf);
   }
 
@@ -388,6 +397,11 @@ export function oeffneEditor(k: EditorKontext): void {
     for (const [bauart, m] of Object.entries(groessterJeBauart(k.ctx.busse))) out.push({ wert: `bauart:${bauart}`, text: t("editor.flaeche.bauart", { bauart, l: zahl(m.laengeM), b: zahl(m.breiteM) }), wahl: mass(m) });
     return out;
   }
+  /** Auswahlliste der Platzgröße; die gewählte bleibt, wenn es sie noch gibt. */
+  function fuellePlatzWahl() {
+    const alt = platzWahl.value;
+    platzWahl.replaceChildren(...platzGroessen().map((g) => h("option", { value: g.wert, text: g.text, selected: g.wert === alt })));
+  }
   function flaechenWahl(): FlaechenWahl {
     const g = platzGroessen().find((x) => x.wert === platzWahl.value) ?? platzGroessen()[0];
     return g ? { ...g.wahl, aufstellung: aufstellungWahl.value as Aufstellung } : standardFlaeche(cfg);
@@ -401,10 +415,7 @@ export function oeffneEditor(k: EditorKontext): void {
     for (const x of [la, aufstellungWahl]) x.hidden = !flaeche;
     // Ein einzelner Stellplatz hat eine feste Größe (A3d-21): keine Eingabe von Breite und Tiefe
     for (const x of [lb, eb, lt, et]) x.hidden = einzeln;
-    if (einzeln || flaeche) {
-      const alt = platzWahl.value;
-      platzWahl.replaceChildren(...platzGroessen().map((g) => h("option", { value: g.wert, text: g.text, selected: g.wert === alt })));
-    }
+    if (einzeln || flaeche) fuellePlatzWahl();
     if (w !== "auswahl") {
       const m = mindestmass(w, k.ctx);
       const r = (x: number) => Math.ceil(x / raster - 1e-9) * raster;
@@ -491,20 +502,22 @@ export function oeffneEditor(k: EditorKontext): void {
     const e = planBaue(plan, planKontext, werkzeug, r, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
     if (!e.ok) return melde(baufehlerText(e.fehler, werkzeug));
     ausgewaehlt = e.bauteil.id;
+    ausgewaehlterPlatz = null;
     ausFeldern = false;
     aenderung(t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), e);
   }
 
   /**
    * Nach jedem Schritt im Plan: neu rechnen und melden. Die Meldung der Aktion steht zuerst, dahinter Schutz und gelöste
-   * Merkmale.
+   * Merkmale. `ausFeld`: Ein Eingabefeld der rechten Spalte hat den Schritt ausgelöst.
    */
-  function aenderung(text?: string, folgen?: SchrittFolgen, erstattungGenannt = false) {
+  function aenderung(text?: string, folgen?: SchrittFolgen, erstattungGenannt = false, ausFeld = false) {
     rechne();
     const texte = [...(text ? [text] : []), ...(folgen ? [...hallenTexte(folgen, erstattungGenannt), ...schutzTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
     if (texte.length) melde(texte.join(" "), true);
     frageVerwerfen(false);
-    zeichne();
+    if (ausFeld) zeichneNachFeld();
+    else zeichne();
     zeichnePlan();
     k.planGeaendert?.();
   }
@@ -514,7 +527,38 @@ export function oeffneEditor(k: EditorKontext): void {
     return t(`editor.meldung.${m.code}` as TextKey, { bauteil: b ? bezeichnung(b) : "", m: zahl(config.betriebshof.wendeflaecheMinM) });
   };
 
+  /** Ist die linke Maustaste (oder der Finger) im Editor gedrückt? */
+  let gedrueckt = false;
+  /** Steht die rechte Spalte noch auf dem alten Stand? */
+  let infoOffen = false;
+  /**
+   * Ein Eingabefeld meldet seine Änderung oft erst, während schon der nächste Klick oder Tab läuft. Dessen Ziel in der
+   * rechten Spalte darf dann nicht ersetzt werden: Gerechnet ist sofort, gezeichnet wird sie erst nach dem Klick.
+   */
+  function zeichneInfoDanach() {
+    infoOffen = true;
+    if (!gedrueckt) setTimeout(() => infoOffen && !gedrueckt && zeichneInfo());
+  }
+  function losgelassenDanach() {
+    gedrueckt = false;
+    if (infoOffen) zeichneInfoDanach();
+  }
+  const zeichneNachFeld = () => (zeichneHof(), zeichneInfoDanach());
+
+  /** Zeichnet die rechte Spalte neu. Ein Element mit dem Fokus gibt ihn an sein neues Gegenstück weiter. */
   function zeichneInfo() {
+    infoOffen = false;
+    const fokus = document.activeElement, id = rechts.contains(fokus) ? fokus!.getAttribute("data-testid") : null;
+    fuelleInfo();
+    if (id && !fokus!.isConnected) fokussiere(id);
+  }
+  function fokussiere(testid: string) {
+    const ziel = rechts.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+    ziel?.focus({ preventScroll: true });
+    if (ziel instanceof HTMLInputElement) ziel.select();
+  }
+
+  function fuelleInfo() {
     const a = analyse, neu = new Set(unterschied.neu.map((b) => b.id)), geaendert = new Set(unterschied.geaendert);
     // Prüfung und Kapazitäten gelten für den Plan, nicht für den gebauten Hof
     const imPlan = !planLeer(plan, gebaut);
@@ -639,7 +683,7 @@ export function oeffneEditor(k: EditorKontext): void {
   function leistungsFeld(ort: StationsOrt, wert: number): Node {
     const kw = h("input", { id: "e-kw", type: "number", min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max, step: 1, value: wert, "data-testid": "auswahl-ladeleistung" });
     kw.addEventListener("change", () => {
-      if (planSetzeLadeleistung(plan, planKontext, ort, Number(kw.value))) aenderung();
+      if (planSetzeLadeleistung(plan, planKontext, ort, Number(kw.value))) aenderung(undefined, undefined, false, true);
       else melde(t("editor.ladeleistungFehler", { min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max }));
     });
     return h("div", { class: "zweispaltig" }, h("label", { for: "e-kw", text: t("editor.ladeleistung") }), kw);
@@ -681,8 +725,7 @@ export function oeffneEditor(k: EditorKontext): void {
         return;
       }
       const werte = { name, n: e.anzahl, kosten: euro(e.kostenEur), erstattung: euro(e.erstattungEur) };
-      aenderung(e.kostenEur > 0 ? t("station.halleMehr", werte) : e.erstattungEur > 0 ? t("station.halleWeniger", werte) : t("station.halleOhneKosten", werte));
-      auswahl.querySelector<HTMLElement>("[data-testid=halle-stationen]")?.focus();
+      aenderung(e.kostenEur > 0 ? t("station.halleMehr", werte) : e.erstattungEur > 0 ? t("station.halleWeniger", werte) : t("station.halleOhneKosten", werte), undefined, false, true);
     });
     const erreichbar = analyse.verbunden.has(b.id);
     return [
@@ -732,12 +775,18 @@ export function oeffneEditor(k: EditorKontext): void {
     return g;
   }
 
+  /** Auswahl, wie sie zuletzt gezeichnet wurde, ohne spätere Eingaben. */
+  let auswahlHtml = "";
   function zeichneAuswahl() {
+    const teile = auswahlTeile();
+    auswahlHtml = htmlVon(teile);
+    auswahl.replaceChildren(...teile);
+  }
+  const htmlVon = (teile: Node[]) => teile.map((x) => (x as Element).outerHTML).join("");
+
+  function auswahlTeile(): Node[] {
     const b = hof.bauteile.find((x) => x.id === ausgewaehlt);
-    if (!b) {
-      auswahl.replaceChildren(h("p", { class: "hilfe", text: t("editor.nichtsAusgewaehlt") }));
-      return;
-    }
+    if (!b) return [h("p", { class: "hilfe", text: t("editor.nichtsAusgewaehlt") })];
     const w = wege.je.get(b.id), neu = unterschied.neu.includes(b);
     const zeilen: (Node | null)[] = [
       h("h3", { text: bezeichnung(b) }),
@@ -778,7 +827,7 @@ export function oeffneEditor(k: EditorKontext): void {
       aenderung(texte.join(" "), e, true);
     });
     zeilen.push(abriss);
-    auswahl.replaceChildren(...zeilen.filter((z): z is Node => !!z));
+    return zeilen.filter((z): z is Node => !!z);
   }
 
   /** Auswählen lassen sich erreichbare Plätze, und alle mit Ladestation, damit sie sich immer ausbauen lässt. */
@@ -794,7 +843,7 @@ export function oeffneEditor(k: EditorKontext): void {
     const wahl = h("select", { id: "e-platz", "data-testid": "auswahl-platz" },
       h("option", { value: "", text: t("editor.flaeche.platzWaehlen") }),
       ...fl.muster.plaetze.filter((pl) => waehlbar(fl, pl)).map((pl) => h("option", { value: `${verbundId}:${pl.nr}`, selected: ausgewaehlterPlatz === `${verbundId}:${pl.nr}`, text: mitStation(t("editor.flaeche.platz", { nr: pl.nr }), stationAmPlatz(fl, pl)) })));
-    wahl.addEventListener("change", () => ((ausgewaehlterPlatz = wahl.value || null), zeichne()));
+    wahl.addEventListener("change", () => ((ausgewaehlterPlatz = wahl.value || null), zeichneNachFeld()));
     out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-platz", text: t("editor.flaeche.platzLabel") }), wahl));
     const pw = ausgewaehlterPlatz ? wege.flaechenPlaetze.get(ausgewaehlterPlatz) : undefined;
     if (pw) out.push(h("p", { "data-testid": "auswahl-platz-weg", class: "fett", text: t("editor.flaeche.platzWeg", { nr: ausgewaehlterPlatz!.split(":")[1], m: zahl(pw.laengeM), s: zahl(pw.fahrzeitS), kmh: cfg.hofGeschwindigkeitKmh }) }));
@@ -921,7 +970,38 @@ export function oeffneEditor(k: EditorKontext): void {
   groesse.observe(svg);
 
   function zeichne() {
+    zeichneHof();
+    zeichneInfo();
+  }
+
+  /** Alles, was der Editor vom Fuhrpark zeigt; `gezeichneterFuhrpark` ist der Stand der letzten Zeichnung. */
+  const fuhrparkStand = () => JSON.stringify([k.busse?.(), planKontext.belegung]);
+  let gezeichneterFuhrpark = "";
+  /**
+   * Der Fuhrpark hat sich außerhalb geändert, der Plan nicht: Busse neu zeichnen und nur ersetzen, was wirklich anders ist.
+   * Ein laufender Zug, begonnene Eingaben und der Fokus bleiben.
+   */
+  function zeichneFuhrpark() {
+    belegt = geplanteBelegung(plan, planKontext);
+    if (platzWahl.options.length) fuellePlatzWahl();
+    const z = zeiger;
+    zeiger = null;
+    zeichneHof();
+    zeiger = z;
+    if (!ausFeldern && !(z && (start || werkzeug === "stellplatz"))) zeigeBaukosten();
+    else if (!ausFeldern) zeigerBewegt(z!);
+    if (infoOffen || htmlVon(auswahlTeile()) === auswahlHtml) return;
+    const felder = [...auswahl.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].map((x) => [x.id, x.value] as const);
+    zeichneInfo();
+    for (const [id, wert] of felder) {
+      const x = auswahl.querySelector<HTMLInputElement | HTMLSelectElement>(`#${id}`);
+      if (x && x.value !== wert && (x instanceof HTMLInputElement || [...x.options].some((o) => o.value === wert))) x.value = wert;
+    }
+  }
+
+  function zeichneHof() {
     const f = hof.grundstueck.flaeche;
+    gezeichneterFuhrpark = fuhrparkStand();
     setzeAusschnitt(ausschnitt);
     svg.replaceChildren();
     const defs = NS("defs");
@@ -1037,7 +1117,6 @@ export function oeffneEditor(k: EditorKontext): void {
     }
     vorschau = null;
     if (ausFeldern) zeigeStelle();
-    zeichneInfo();
   }
 
   // Maus: Ziehen baut mit dem gewählten Werkzeug, Klick wählt ein Bauteil aus

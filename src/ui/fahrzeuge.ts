@@ -61,6 +61,7 @@ export function oeffneFahrzeuge(ui: SpielUi): void {
       const k2 = kaufKontext(ui.spiel, ui.k);
       const ok = setzeUm(k2, b.id, ziel);
       melde(ok ? t("fahrzeuge.umgesetzt", { platz: platzText(b.platz, k2.analyse) }) : t("fahrzeuge.umsetzenFehler"), ok);
+      if (ok) ui.fuhrparkGeaendert();
       zeichne();
     });
     const farbe = h("input", { id: "fahrzeug-farbe", type: "color", value: b.konfig.lackierung, "data-testid": "fahrzeug-farbe" });

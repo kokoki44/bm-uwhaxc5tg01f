@@ -111,6 +111,7 @@ export async function berechne(linieId?: number): Promise<void> {
   if (linieId !== undefined && !u.spiel.netz.linien.some((l) => l.id === linieId)) u.plaene.delete(linieId);
   zeichneKarte();
   aktualisiereFenster();
+  u.fuhrparkGeaendert();
 }
 
 /** Auswahl für die Hervorhebung auf der Karte: Linie und Variante (Grundlinie = 0). */

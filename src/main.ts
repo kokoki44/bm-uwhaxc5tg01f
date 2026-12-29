@@ -16,7 +16,7 @@ import { config } from "./config";
 import { analysiereHof } from "./depot/analyse";
 import { busMasseAusKatalog, type HofKontext } from "./depot/hof";
 import { standorteSichtbar, zeigeGrundstueck, zeigeStandorte } from "./map/map";
-import { aktualisiereEditorKonto, oeffneEditor } from "./ui/editor";
+import { aktualisiereEditor, oeffneEditor } from "./ui/editor";
 import { katalogFehlerZeilen, katalogStatus, optionenStatus, zeigeKatalogFehler, zeigeOptionenFehler } from "./ui/katalogfenster";
 import { oeffneStandortliste, standortKlick, type StandortKontext } from "./ui/standortwahl";
 import { hofZuGeo, rechteckRing, torAnbindung } from "./world/standorte";
@@ -236,15 +236,16 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     tempo: (stufe) => setzeTempo(stufe === 0 ? zeitsteuerung.pause() : zeitsteuerung.setzeStufe(stufe)),
     hilfe: zeigeHilfe,
   });
-  /** Kontostand in der Kopfzeile und, wenn er offen ist, in der Leiste des Betriebshof-Editors. */
+  /** Kontostand in der Kopfzeile und, wenn er offen ist, im Betriebshof-Editor; der zeigt auch den geänderten Fuhrpark. */
   const zeigeKonto = () => {
     kopf.setzeKontostand(sp.kontostandEur);
-    aktualisiereEditorKonto();
+    aktualisiereEditor();
   };
   const ui: SpielUi = {
     spiel: sp,
     k: spielKontext,
     kontoGeaendert: zeigeKonto,
+    fuhrparkGeaendert: aktualisiereEditor,
     betriebshof: () => (sp.betriebshof ? hofEditor() : oeffneStandortliste(standortKontext)),
   };
   const lu = baueLinienUi({ ...ui, map, world, sim, modelle });

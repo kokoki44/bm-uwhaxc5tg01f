@@ -5,7 +5,7 @@ import {
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
 import { platzAn, reihenRichtung, stellflaechenMuster, type Aufstellung, type FlaechenMuster, type Reihen } from "./stellflaeche";
-import { beruehrenSich, bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
+import { beruehrendePaare, beruehrenSich, bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
 
@@ -30,6 +30,9 @@ export interface FlaechenInfo {
   /** Ladestationen nach Platznummer, auch an nicht erreichbaren Plätzen (A3d-25). */
   stationen: ReadonlyMap<number, Ladestation>;
 }
+
+/** Stellplatzfläche ohne ihre Ladestationen: was für die Plätze der Busse zählt. */
+export type FlaechenPlaetze = Omit<FlaechenInfo, "stationen">;
 
 export interface HofMeldung {
   code: HofMeldungCode;
@@ -110,6 +113,18 @@ export interface HofAnalyse {
   /** Ladestationen je Hallen-Verbund (Verbund-Id), auch ohne Zufahrt; fehlt ohne Station (A3d-25). */
   hallenStationen: Map<number, { anzahl: number; ladeleistungKw: number }>;
   summe: HofSumme;
+}
+
+/**
+ * Der Teil der Analyse, nach dem ein Bus einen Platz hat: Zufahrten, Verbünde und Muster der Stellplatzflächen. In
+ * `verbunden` stehen hier nur Fahrflächen, Stell- und Ladeplätze, Hallen und Stellplatzflächen.
+ */
+export interface PlatzAnalyse {
+  verbunden: Set<number>;
+  zugang: Map<number, Kontakt[]>;
+  verbuende: Verbund[];
+  verbundVon: Map<number, Verbund>;
+  flaechen: Map<number, FlaechenPlaetze>;
 }
 
 /** Platz in einer Halle: Streifen (Busbreite + Seitenabstand) × (Buslänge + Rangierraum), Stirnseite an der Zufahrt. */
@@ -244,13 +259,13 @@ function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Baute
  * Festgehaltene Reihen (`reihenFest`, A3d-17) lassen nur ihre Richtung zu, auch für Teile ohne das Merkmal;
  * widersprechen sich die Merkmale der Teile, gelten sie nicht.
  */
-function verbundReihen(g: Bauteil[], fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): Reihen | null {
+function verbundReihen(g: Bauteil[], fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig, jeTeil: (b: Bauteil) => { alle: number; erreichbar: number }): Reihen | null {
   if (!bildenRechteck(g)) return null;
   const ganz = umriss(g), e = g[0];
   const fest = new Set(g.flatMap((b) => b.reihenFest ?? []));
   const eigene = new Set(g.map((b) => reihenRichtung(b, b.aufstellung!)));
   const kandidaten = fest.size === 1 ? fest : new Set([reihenRichtung(ganz, e.aufstellung!), ...(eigene.size === 1 ? eigene : [])]);
-  const einzeln = g.map((b) => flaechenPlaetze(b, b, fahrErreichbar, cfg));
+  const einzeln = g.map(jeTeil);
   const alle = einzeln.reduce((n, x) => n + x.alle, 0), erreichbar = einzeln.reduce((n, x) => n + x.erreichbar, 0);
   let beste: { reihen: Reihen; erreichbar: number } | null = null;
   for (const reihen of kandidaten) {
@@ -630,18 +645,19 @@ function verbindeFugen(fahr: readonly Bauteil[], nachbarn: Map<number, number[]>
   return fugen;
 }
 
-/**
- * Prüft das Layout: Ein Layout ist nur gültig, wenn Tor, Fahrwege und alle Bauteile verbunden sind
- * und ein Bus jeden Stellplatz erreichen kann. Warnt bei Sackgassen. Rechnet die Kapazitäten.
- */
-export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
-  const cfg = ctx.cfg;
-  const f = hof.grundstueck.flaeche;
-  const alle = hof.bauteile;
+/** Tore und Fahrwege eines Hofs mit ihren Verbindungen und Meldungen. */
+interface Fahrnetz {
+  fehler: HofMeldung[];
+  torSeite: Map<number, Seite>;
+  nachbarn: Map<number, number[]>;
+  fahrFugen: Fuge[];
+  erreichbar: Set<number>;
+  fahrErreichbar: Bauteil[];
+}
+
+function fahrnetz(f: Rechteck, fahr: readonly Bauteil[], cfg: BetriebshofConfig): Fahrnetz {
   const fehler: HofMeldung[] = [];
-  const warnungen: HofMeldung[] = [];
-  const fahr = alle.filter((b) => BEFAHRBAR.includes(b.typ));
-  const tore = alle.filter((b) => b.typ === "tor");
+  const tore = fahr.filter((b) => b.typ === "tor");
   const torSeite = new Map<number, Seite>();
   if (!tore.length) fehler.push({ code: "keinTor" });
   for (const t of tore) {
@@ -679,48 +695,129 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const haupt = netze.reduce((a, b) => (b.groesse > a.groesse ? b : a));
     for (const n of netze) if (n !== haupt) fehler.push({ code: "getrennteNetze", bauteil: n.tor });
   }
-  const fahrErreichbar = fahr.filter((d) => erreichbar.has(d.id));
+  return { fehler, torSeite, nachbarn, fahrFugen, erreichbar, fahrErreichbar: fahr.filter((d) => erreichbar.has(d.id)) };
+}
 
-  const zugang = new Map<number, Kontakt[]>();
-  for (const b of alle) {
-    if (BEFAHRBAR.includes(b.typ)) continue;
-    zugang.set(b.id, fahrErreichbar.map((d) => kontakt(b, d)).filter((k): k is Kontakt => !!k));
-  }
+/** Ergebnis von `rechnePlaetze`: dazu das Fahrnetz und die Flächen, die sich berühren und nicht verschmelzen. */
+interface PlatzRechnung extends PlatzAnalyse {
+  netz: Fahrnetz;
+  nichtVerschmolzen: number[];
+}
 
-  const verbunden = new Set<number>(erreichbar);
-  const klein = kleinsterBus(ctx.busse);
-  // Gewählte Richtung der Reihen je Flächen-Verbund (Schlüssel: kleinste Id)
-  const reihenVon = new Map<number, Reihen>();
-  const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche, (g) => {
-    if (g[0].typ !== "stellflaeche") return true;
-    const reihen = verbundReihen(g, fahrErreichbar, cfg);
-    if (reihen) reihenVon.set(g[0].id, reihen);
-    return reihen !== null;
+/**
+ * Zwischenergebnisse für viele Proben desselben Hofs: Der Schutz belegter Plätze (A3d-17) versucht viele Trennungen, die
+ * sich nur in den Merkmalen `eigenstaendig` und `reihenFest` unterscheiden. Ein Speicher gilt nur für Höfe, in denen
+ * Teile mit derselben Id bis auf diese Merkmale und die Ladestationen gleich sind; Teile und Grundstück dürfen wechseln.
+ */
+export type AnalyseSpeicher = Map<string, NetzSpeicher>;
+
+/** Alles, was bei gleichem Grundstück und gleichen Toren und Fahrwegen gilt. */
+interface NetzSpeicher {
+  netz: Fahrnetz;
+  zugang: Map<number, Kontakt[]>;
+  /** Teile, die sich berühren, nach den Ids aller Teile. */
+  paare: Map<string, [number, number][]>;
+  /** Plätze einer Fläche für sich allein. */
+  jeTeil: Map<number, { alle: number; erreichbar: number }>;
+  /** Je Gruppe von Flächen (Ids und festgehaltene Reihen): Richtung der Reihen, oder null, wenn sie nicht verschmilzt. */
+  reihen: Map<string, Reihen | null>;
+  /** Je Flächen-Verbund (Ids und Richtung der Reihen). */
+  flaechen: Map<string, FlaechenPlaetze>;
+  /** Je Hallen-Verbund (Ids): Hat er mindestens einen Platz? */
+  hallen: Map<string, boolean>;
+  /** Fertige Rechnungen nach Teilen und Merkmalen. */
+  fertig: Map<string, PlatzRechnung>;
+}
+
+/** Wert aus dem Speicher, beim ersten Mal gerechnet. */
+function merke<K, V>(m: Map<K, V>, k: K, rechne: () => V): V {
+  let v = m.get(k);
+  if (v === undefined) m.set(k, (v = rechne()));
+  return v;
+}
+
+function rechnePlaetze(hof: Betriebshof, ctx: HofKontext, speicher: AnalyseSpeicher = new Map()): PlatzRechnung {
+  const { cfg } = ctx, f = hof.grundstueck.flaeche, alle = hof.bauteile;
+  const fahr = alle.filter((b) => BEFAHRBAR.includes(b.typ));
+  const s = merke(speicher, [f.x, f.y, f.b, f.t, ...fahr.map((b) => b.id)].join(), (): NetzSpeicher => ({
+    netz: fahrnetz(f, fahr, cfg), zugang: new Map(), paare: new Map(), jeTeil: new Map(), reihen: new Map(), flaechen: new Map(), hallen: new Map(), fertig: new Map(),
+  }));
+  return merke(s.fertig, alle.map((b) => `${b.id}${b.eigenstaendig ? "e" : ""}${b.reihenFest ?? ""}`).join(), () => {
+    const { erreichbar, fahrErreichbar } = s.netz;
+    const zugang = new Map<number, Kontakt[]>();
+    for (const b of alle) {
+      if (BEFAHRBAR.includes(b.typ)) continue;
+      zugang.set(b.id, merke(s.zugang, b.id, () => fahrErreichbar.map((d) => kontakt(b, d)).filter((k): k is Kontakt => !!k)));
+    }
+    // Gewählte Richtung der Reihen je Flächen-Verbund (Schlüssel: kleinste Id)
+    const reihenVon = new Map<number, Reihen>();
+    const jeTeil = (b: Bauteil) => merke(s.jeTeil, b.id, () => flaechenPlaetze(b, b, fahrErreichbar, cfg));
+    const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche, (g) => {
+      if (g[0].typ !== "stellflaeche") return true;
+      const reihen = merke(s.reihen, g.map((b) => `${b.id}${b.reihenFest ?? ""}`).join(), () => verbundReihen(g, fahrErreichbar, cfg, jeTeil));
+      if (reihen) reihenVon.set(g[0].id, reihen);
+      return reihen !== null;
+    }, merke(s.paare, alle.map((b) => b.id).join(), () => beruehrendePaare(alle, cfg)));
+    const nachId = new Map(alle.map((b) => [b.id, b]));
+    const verbunden = new Set<number>(erreichbar);
+    // Ein Bus erreicht einen einzelnen Platz, wenn eine Stirnseite ganz an Fahrweg oder Tor grenzt
+    for (const b of alle) if (BUSPLATZ.includes(b.typ) && anStirnseite(b, zugang.get(b.id) ?? [])) verbunden.add(b.id);
+    const flaechen = new Map<number, FlaechenPlaetze>();
+    for (const v of verbuende) {
+      const teile = () => v.teile.map((id) => nachId.get(id)!);
+      if (v.typ === "halle") {
+        // Ein Hallen-Verbund ist erreichbar, wenn er mindestens einen Platz hat; dann alle seine Teile (A3d-5)
+        if (merke(s.hallen, v.teile.join(), () => hallenPlaetzeImVerbund(teile(), zugang, kleinsterBus(ctx.busse), cfg) > 0)) for (const id of v.teile) verbunden.add(id);
+      } else if (v.typ === "stellflaeche") {
+        // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden über die ganze Gassenbreite
+        // erreichbare Tore oder Fahrwege liegen. Plätze an angeschlossenen Gassen sind erreichbar.
+        const fl = merke(s.flaechen, `${v.teile.join()}${reihenVon.get(v.id) ?? ""}`, () => {
+          const rechteck = umriss(teile()), e = nachId.get(v.id)!;
+          const reihen = reihenVon.get(v.id) ?? reihenRichtung(rechteck, e.aufstellung!);
+          const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM, reihen);
+          const anschlussAn = gassenAnschluss(muster, fahrErreichbar);
+          const angeschlossen = anschlussAn.map((x) => x.length > 0);
+          return { id: v.id, rechteck, reihen, muster, angeschlossen, anschlussAn, erreichbar: muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length };
+        });
+        flaechen.set(v.id, fl);
+        if (fl.erreichbar > 0) for (const id of v.teile) verbunden.add(id);
+      }
+    }
+    return { verbunden, zugang, verbuende, verbundVon, flaechen, netz: s.netz, nichtVerschmolzen };
   });
+}
+
+/** Nur was für die Plätze der Busse zählt, mit denselben Ergebnissen wie `analysiereHof`. Das Ergebnis nicht ändern, es kann aus dem Speicher kommen. */
+export const analysierePlaetze = (hof: Betriebshof, ctx: HofKontext, speicher?: AnalyseSpeicher): PlatzAnalyse => rechnePlaetze(hof, ctx, speicher);
+
+/**
+ * Prüft das Layout: Ein Layout ist nur gültig, wenn Tor, Fahrwege und alle Bauteile verbunden sind
+ * und ein Bus jeden Stellplatz erreichen kann. Warnt bei Sackgassen. Rechnet die Kapazitäten.
+ */
+export function analysiereHof(hof: Betriebshof, ctx: HofKontext, speicher?: AnalyseSpeicher): HofAnalyse {
+  const cfg = ctx.cfg;
+  const f = hof.grundstueck.flaeche;
+  const alle = hof.bauteile, nachId = new Map(alle.map((b) => [b.id, b]));
+  const { netz, zugang, verbuende, verbundVon, nichtVerschmolzen, ...plaetze } = rechnePlaetze(hof, ctx, speicher);
+  const { torSeite, nachbarn, fahrFugen, erreichbar, fahrErreichbar } = netz;
+  const fehler: HofMeldung[] = [...netz.fehler];
+  const warnungen: HofMeldung[] = [];
+  const verbunden = new Set(plaetze.verbunden);
   for (const b of alle) {
-    const zug = zugang.get(b.id) ?? [];
     if (BUSPLATZ.includes(b.typ)) {
-      // Ein Bus erreicht den Platz, wenn eine Stirnseite ganz an Fahrweg oder Tor grenzt
-      if (anStirnseite(b, zug)) verbunden.add(b.id);
-      else fehler.push({ code: "stellplatzNichtErreichbar", bauteil: b.id });
+      if (!verbunden.has(b.id)) fehler.push({ code: "stellplatzNichtErreichbar", bauteil: b.id });
     } else if (b.typ === "halle") {
-      // Ein Hallen-Verbund ist erreichbar, wenn er mindestens einen Platz hat; dann alle seine Teile (A3d-5)
-      const v = verbundVon.get(b.id)!;
-      const teile = v.teile.map((id) => alle.find((x) => x.id === id)!);
-      if (hallenPlaetzeImVerbund(teile, zugang, klein, cfg) > 0) verbunden.add(b.id);
-      else fehler.push({ code: "halleNichtErreichbar", bauteil: b.id });
+      if (!verbunden.has(b.id)) fehler.push({ code: "halleNichtErreichbar", bauteil: b.id });
     } else if (BUSANLAGE.includes(b.typ)) {
-      if (laengsteZufahrt(zug) >= cfg.zufahrtMinM - EPS) verbunden.add(b.id);
+      if (laengsteZufahrt(zugang.get(b.id) ?? []) >= cfg.zufahrtMinM - EPS) verbunden.add(b.id);
     }
   }
   // Ein Verbund ist ein Bauteil: Werkstatt, Waschanlage und Tankstelle brauchen die Zufahrt am ganzen Verbund (Kanten
   // aller Teile auf derselben Linie zusammengefasst); dann sind alle Teile verbunden
   for (const v of verbuende) {
     if (!BUSANLAGE.includes(v.typ) || v.teile.length < 2) continue;
-    if (verbundZufahrt(v.teile.map((id) => alle.find((b) => b.id === id)!), zugang) >= cfg.zufahrtMinM - EPS) for (const id of v.teile) verbunden.add(id);
+    if (verbundZufahrt(v.teile.map((id) => nachId.get(id)!), zugang) >= cfg.zufahrtMinM - EPS) for (const id of v.teile) verbunden.add(id);
   }
-  // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden über die ganze Gassenbreite
-  // erreichbare Tore oder Fahrwege liegen. Plätze an angeschlossenen Gassen sind erreichbar.
   // Gründe für "nicht verschmolzen" (Hinweis im Editor): eigenständig (A3d-17), andere Einstellungen, Form oder Plätze (A3d-9a)
   const nichtVerschmolzenGrund = new Map<number, "form" | "einstellungen" | "belegt">();
   for (const id of nichtVerschmolzen) nichtVerschmolzenGrund.set(id, "form");
@@ -733,23 +830,15 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   const flaechen = new Map<number, FlaechenInfo>();
   for (const v of verbuende) {
     if (v.typ !== "stellflaeche") continue;
-    const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
-    const rechteck = umriss(teile);
-    const e = teile[0];
-    const reihen = reihenVon.get(v.id) ?? reihenRichtung(rechteck, e.aufstellung!);
-    const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM, reihen);
-    const anschlussAn = gassenAnschluss(muster, fahrErreichbar);
-    const angeschlossen = anschlussAn.map((x) => x.length > 0);
-    const erreichbar = muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length;
+    const fl = plaetze.flaechen.get(v.id)!;
     const stationen = new Map<number, Ladestation>();
-    for (const s of teile.flatMap((b) => b.stationen ?? [])) {
-      const pl = platzAn(muster, s.x, s.y);
+    for (const s of v.teile.flatMap((id) => nachId.get(id)!.stationen ?? [])) {
+      const pl = platzAn(fl.muster, s.x, s.y);
       if (pl) stationen.set(pl.nr, s);
     }
-    flaechen.set(v.id, { id: v.id, rechteck, reihen, muster, angeschlossen, anschlussAn, erreichbar, stationen });
-    if (erreichbar > 0) {
-      for (const id of v.teile) verbunden.add(id);
-      if (angeschlossen.some((x) => !x)) warnungen.push({ code: "gasseOhneAnschluss", bauteil: v.id });
+    flaechen.set(v.id, { ...fl, stationen });
+    if (fl.erreichbar > 0) {
+      if (fl.angeschlossen.some((x) => !x)) warnungen.push({ code: "gasseOhneAnschluss", bauteil: v.id });
     } else fehler.push({ code: "flaecheNichtErreichbar", bauteil: v.id });
   }
 
@@ -797,7 +886,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   // die Rechnung über den ganzen Verbund nur, wenn alle Teile verbunden sind.
   const verbundKapazitaet = new Map<number, Kapazitaet>();
   for (const v of verbuende) {
-    const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
+    const teile = v.teile.map((id) => nachId.get(id)!);
     const mitVerbindung = teile.filter((b) => verbunden.has(b.id));
     const summeTeile = summeDerTeile((mitVerbindung.length ? mitVerbindung : teile).map((b) => kapazitaet.get(b.id)!));
     // Teilweise verbundene Verbünde zählen nur ihre verbundenen Teile; ganz verbundene oder ganz unverbundene rechnen über den Verbund
@@ -845,7 +934,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   // Ein Verbund, in den das Mindestmaß seines Typs nicht passt, macht das Layout ungültig (A3d-19)
   for (const v of verbuende) {
     if (v.teile.length < 2) continue;
-    const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
+    const teile = v.teile.map((id) => nachId.get(id)!);
     if (!mindestmassImVerbund(v.typ, teile, ctx)) fehler.push({ code: "verbundZuKlein", bauteil: v.id });
   }
 

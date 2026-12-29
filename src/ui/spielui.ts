@@ -8,6 +8,8 @@ export interface SpielUi {
   k: SpielKontext;
   /** Nach jeder Buchung: Kontostand in der Kopfleiste neu anzeigen. */
   kontoGeaendert(): void;
+  /** Nach Änderungen am Fuhrpark ohne Buchung (Umsetzen, Linie eines Busses): offenen Betriebshof-Editor neu zeichnen. */
+  fuhrparkGeaendert(): void;
   /** Betriebshof-Editor öffnen (zum Beispiel, um einen Bus umzusetzen). */
   betriebshof(): void;
 }

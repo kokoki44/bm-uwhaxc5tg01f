@@ -344,15 +344,20 @@ export function zukaufKostenEur(hof: Betriebshof, s: Seite, m: number): number {
   return cent((flaecheM2(erweitert(f, s, m)) - flaecheM2(f)) * hof.grundstueck.preisEurM2);
 }
 
+/** Warum das Grundstück nicht von `alt` auf `neu` wachsen darf (Höchstfläche, Seitenverhältnis), oder null. */
+export function pruefeWachstum(alt: Rechteck, neu: Rechteck, g: GrundstueckConfig): "zuGross" | "seitenverhaeltnis" | null {
+  if (flaecheM2(neu) > g.hoechstflaecheM2) return "zuGross";
+  // Abgelehnt wird nur, was die Grenze überschreitet; ein Zukauf, der ein zu schmales Grundstück verbessert, bleibt erlaubt.
+  const verhaeltnis = (r: Rechteck) => Math.max(r.b, r.t) / Math.min(r.b, r.t);
+  return !seitenverhaeltnisOk(neu, g.maxSeitenverhaeltnis) && verhaeltnis(neu) >= verhaeltnis(alt) - 1e-12 ? "seitenverhaeltnis" : null;
+}
+
 /** Kauft angrenzende Fläche zu: verlängert eine Seite, zum Preis der Lage, bis höchstens zur Höchstfläche (10 Hektar). */
 export function zukaufen(hof: Betriebshof, kasse: Kasse, s: Seite, m: number, g: GrundstueckConfig): { ok: true; kostenEur: number } | { ok: false; fehler: ZukaufFehler } {
   if (!Number.isInteger(m) || m < 1) return { ok: false, fehler: "ungueltig" };
   const neu = erweitert(hof.grundstueck.flaeche, s, m);
-  if (flaecheM2(neu) > g.hoechstflaecheM2) return { ok: false, fehler: "zuGross" };
-  // Abgelehnt wird nur, was die Grenze überschreitet; ein Zukauf, der ein zu schmales Grundstück verbessert, bleibt erlaubt.
-  const verhaeltnis = (r: Rechteck) => Math.max(r.b, r.t) / Math.min(r.b, r.t);
-  if (!seitenverhaeltnisOk(neu, g.maxSeitenverhaeltnis) && verhaeltnis(neu) >= verhaeltnis(hof.grundstueck.flaeche) - 1e-12)
-    return { ok: false, fehler: "seitenverhaeltnis" };
+  const fehler = pruefeWachstum(hof.grundstueck.flaeche, neu, g);
+  if (fehler) return { ok: false, fehler };
   const kostenEur = zukaufKostenEur(hof, s, m);
   if (kasse.kontostandEur < kostenEur) return { ok: false, fehler: "geldFehlt" };
   hof.grundstueck.flaeche = neu;

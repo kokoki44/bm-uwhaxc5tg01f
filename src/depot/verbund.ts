@@ -23,30 +23,38 @@ export function beruehrenSich(a: Bauteil, b: Bauteil, cfg: BetriebshofConfig): b
   return !!k && k.bis - k.von >= cfg.verbundKontaktMinM - 1e-9;
 }
 
+/** Alle Paare von Teilen, die sich berühren (`beruehrenSich`), als Ids. */
+export function beruehrendePaare(bauteile: readonly Bauteil[], cfg: BetriebshofConfig): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < bauteile.length; i++)
+    for (let j = i + 1; j < bauteile.length; j++) if (beruehrenSich(bauteile[i], bauteile[j], cfg)) out.push([bauteile[i].id, bauteile[j].id]);
+  return out;
+}
+
 /**
  * Bildet die Verbünde (Vereinigung über `beruehrenSich`). `darf` kann einzelne Paare ausschließen (Stellplatzflächen,
- * A3d-9a und A3d-17). Ergebnis nach kleinster Id sortiert, deterministisch.
+ * A3d-9a und A3d-17). Ergebnis nach kleinster Id sortiert, deterministisch. `paare`: schon bekannte Berührungen.
  */
 export function bildeVerbuende(
   bauteile: readonly Bauteil[],
   cfg: BetriebshofConfig,
   darf: (a: Bauteil, b: Bauteil) => boolean = () => true,
   gruppeOk: (teile: Bauteil[]) => boolean = () => true,
+  paare: readonly [number, number][] = beruehrendePaare(bauteile, cfg),
 ): { verbuende: Verbund[]; von: Map<number, Verbund>; getrennt: number[] } {
-  const sortiert = [...bauteile].sort((p, q) => p.id - q.id);
+  const sortiert = [...bauteile].sort((p, q) => p.id - q.id), nachId = new Map(sortiert.map((b) => [b.id, b]));
   const eltern = new Map(sortiert.map((b) => [b.id, b.id]));
   const wurzel = (x: number): number => (eltern.get(x) === x ? x : wurzel(eltern.get(x)!));
-  for (let i = 0; i < sortiert.length; i++)
-    for (let j = i + 1; j < sortiert.length; j++) {
-      const a = sortiert[i], b = sortiert[j];
-      if (!beruehrenSich(a, b, cfg) || !darf(a, b)) continue;
-      const ra = wurzel(a.id), rb = wurzel(b.id);
-      if (ra !== rb) eltern.set(Math.max(ra, rb), Math.min(ra, rb));
-    }
+  for (const [p, q] of paare) {
+    if (!darf(nachId.get(p)!, nachId.get(q)!)) continue;
+    const ra = wurzel(p), rb = wurzel(q);
+    if (ra !== rb) eltern.set(Math.max(ra, rb), Math.min(ra, rb));
+  }
   const gruppen = new Map<number, Bauteil[]>();
   for (const b of sortiert) {
-    const r = wurzel(b.id);
-    gruppen.set(r, [...(gruppen.get(r) ?? []), b]);
+    const r = wurzel(b.id), g = gruppen.get(r);
+    if (g) g.push(b);
+    else gruppen.set(r, [b]);
   }
   // Gruppen, die eine Bedingung des Typs nicht erfüllen (Stellplatzfläche, A3d-9a), bleiben getrennte Teile
   const getrennt: number[] = [];
