@@ -34,7 +34,7 @@ export interface Ladestation {
 export interface Bauteil extends Rechteck {
   id: number;
   typ: BauteilTyp;
-  /** Vom Spieler eingestellte Ladeleistung. Der Ladeplatz hat immer eine, der Stellplatz nur mit Ladestation (A3d-25). */
+  /** Vom Spieler eingestellte Ladeleistung. Der Ladeplatz hat immer eine, Stellplatz und Halle nur mit Ladestation (A3d-25). */
   ladeleistungKw?: number;
   /** Nur bei der Stellplatzfläche (A3d-7, A3d-9): Platzmaß (Breite und Länge inklusive Seitenabstand und Rangierraum) und Aufstellung. */
   platzKurzM?: number;
@@ -42,6 +42,8 @@ export interface Bauteil extends Rechteck {
   aufstellung?: Aufstellung;
   /** Nur bei der Stellplatzfläche: Ladestationen auf Plätzen, deren Nordwestecke in diesem Teil liegt, nach Id. Fehlt, wenn es keine gibt. */
   stationen?: Ladestation[];
+  /** Nur bei der Halle: Ids ihrer Ladestationen, aufsteigend. Eingestellt wird nur die Anzahl je Verbund. Fehlt, wenn es keine gibt. */
+  hallenStationen?: number[];
   /** Angebautes Teil, das nicht verschmilzt, weil sich sonst belegte Plätze verschieben würden (A3d-17). */
   eigenstaendig?: boolean;
   /**
@@ -167,9 +169,17 @@ export const hatStation = (b: Bauteil): boolean => b.typ === "stellplatz" && b.l
 /**
  * Schlüssel der Ladestationen eines Teils, die zu seinem Preis je m² dazukommen (A3d-25). Beim Ladeplatz steckt sie schon
  * darin. Kosten, Erstattung und Plan rechnen nur damit: Derselbe Schlüssel vorher und nachher ist dieselbe Station, auch
- * wenn sie nachgerückt ist und jetzt an einem anderen Teil steht. Am Stellplatz ist es seine Id, auf der Fläche ihre eigene.
+ * wenn sie nachgerückt ist und jetzt an einem anderen Teil steht. Am Stellplatz ist es seine Id, auf der Fläche und in der
+ * Halle ihre eigene.
  */
-export const ladestationen = (b: Bauteil): string[] => (hatStation(b) ? [String(b.id)] : (b.stationen ?? []).map((s) => String(s.id)));
+export const ladestationen = (b: Bauteil): string[] => (hatStation(b) ? [b.id] : [...(b.stationen ?? []).map((s) => s.id), ...(b.hallenStationen ?? [])]).map(String);
+
+/** Leistung der meisten Stationen, bei Gleichstand die des älteren Teils; null ohne Station (Hallen-Verbund, A3d-25). */
+export function haeufigsteLeistung(l: readonly { kw: number; teil: number; n: number }[]): number | null {
+  const je = new Map<number, { n: number; teil: number }>();
+  for (const { kw, teil, n } of l) je.set(kw, { n: (je.get(kw)?.n ?? 0) + n, teil: Math.min(je.get(kw)?.teil ?? Infinity, teil) });
+  return [...je].sort(([, p], [, q]) => q.n - p.n || p.teil - q.teil)[0]?.[0] ?? null;
+}
 
 /**
  * Was es kostet und bringt, aus den Teilen `vorher` die Teile `nachher` zu machen; verglichen werden Teile nach Id und
@@ -301,10 +311,10 @@ export function baueLadestationAus(hof: Betriebshof, kasse: Kasse, ort: Stations
   return erstattung;
 }
 
-/** Leistung eines Ladeplatzes oder einer Ladestation einstellen. Wirkt nur auf die Ladedauer. */
+/** Leistung eines Ladeplatzes oder einer Ladestation einstellen, in der Halle für die Stationen dieses Teils. Wirkt nur auf die Ladedauer. */
 export function setzeLadeleistung(hof: Betriebshof, ort: StationsOrt, kw: number, cfg: BetriebshofConfig): boolean {
   const { teil: b, station } = stationsStelle(hof, ort);
-  if (!b || !(station || b.typ === "ladeplatz" || hatStation(b)) || !leistungOk(kw, cfg.ladeleistungKw)) return false;
+  if (!b || !(station || b.typ === "ladeplatz" || hatStation(b) || b.hallenStationen?.length) || !leistungOk(kw, cfg.ladeleistungKw)) return false;
   (station ?? b).ladeleistungKw = Math.round(kw);
   return true;
 }
@@ -390,14 +400,22 @@ export function ladeHof(json: string | unknown): Betriebshof {
       !b.stationen!.slice(0, i).some((x) => Math.abs(x.x - s.x) < 1e-6 && Math.abs(x.y - s.y) < 1e-6) && leistungOk(s.ladeleistungKw, config.betriebshof.ladeleistungKw));
     if (!ok) throw new HofLadeFehler(`Ladestation ungültig: ${JSON.stringify(b)}`);
   }
+  // Ladestationen in Hallen: eigene Ids und eine Leistung. Mehr als Plätze sind kein Fehler, die Plätze hängen vom ganzen Hof ab
+  for (const b of o.bauteile) {
+    if (b.hallenStationen === undefined) continue;
+    const ok = Array.isArray(b.hallenStationen) && b.typ === "halle" && leistungOk(b.ladeleistungKw, config.betriebshof.ladeleistungKw) &&
+      b.hallenStationen.every((id) => Number.isInteger(id) && !ids.has(id) && id > 0 && id < o.naechsteId && !!ids.add(id));
+    if (!ok) throw new HofLadeFehler(`Ladestation ungültig: ${JSON.stringify(b)}`);
+  }
   return {
     version: 2,
     grundstueck: { standortId: g.standortId, standortName: g.standortName, ursprung: [g.ursprung[0], g.ursprung[1]], flaeche: { ...g.flaeche }, preisEurM2: g.preisEurM2, kaufpreisEur: g.kaufpreisEur },
     bauteile: o.bauteile.map((b) => ({
       id: b.id, typ: b.typ, x: b.x, y: b.y, b: b.b, t: b.t,
-      ...(b.ladeleistungKw !== undefined ? { ladeleistungKw: b.ladeleistungKw } : {}),
+      ...(b.ladeleistungKw !== undefined && (b.typ !== "halle" || b.hallenStationen?.length) ? { ladeleistungKw: b.ladeleistungKw } : {}),
       ...(b.typ === "stellflaeche" ? { platzKurzM: b.platzKurzM, platzLangM: b.platzLangM, aufstellung: b.aufstellung } : {}),
       ...(b.stationen?.length ? { stationen: b.stationen.map((s) => ({ id: s.id, x: s.x, y: s.y, ladeleistungKw: s.ladeleistungKw })) } : {}),
+      ...(b.hallenStationen?.length ? { hallenStationen: [...b.hallenStationen].sort((p, q) => p - q) } : {}),
       ...(b.eigenstaendig ? { eigenstaendig: true } : {}),
       ...(b.typ === "stellflaeche" && b.reihenFest ? { reihenFest: b.reihenFest } : {}),
     })),

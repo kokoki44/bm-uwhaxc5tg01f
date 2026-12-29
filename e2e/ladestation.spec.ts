@@ -231,3 +231,103 @@ test("Ladestation auf der Fläche: Platz 5 ausrüsten, kaufen, anbauen, sie blei
   await expect(ausbauen).toHaveText(/Erstattung 37\.500,00\s€/);
   expect(fehler).toEqual([]);
 });
+
+test("Ladestationen in der Halle: Anzahl einstellen, höchstens so viele wie Plätze, kaufen, Teilabriss mit Meldung, neu laden", async ({ page }, info) => {
+  test.setTimeout(240000);
+  const fehler: string[] = [];
+  page.on("pageerror", (e) => fehler.push(String(e)));
+  await spielMitHofUndBus(page, "Halle Laden");
+  const konto = () => euroWert(page.getByTestId("kontostand"));
+  const anzahl = page.getByTestId("halle-stationen"), leistung = page.getByTestId("auswahl-ladeleistung"), hinweis = page.getByTestId("halle-stationen-hinweis");
+  const meldung = page.getByTestId("editor-meldung"), zeichen = page.getByTestId("station-zeichen"), ladepunkte = page.getByTestId("sum-ladepunkte");
+  const hallen = page.getByTestId("editor-liste").locator("button", { hasText: /^Halle \d/ }), kopf = page.getByTestId("editor-liste").locator(".verbundkopf");
+  const summe = (wert: number) => expect.poll(() => euroWert(page.getByTestId("plan-summe"))).toBeCloseTo(wert, 2);
+  const teil = 8 * 15 * config.betriebshof.bauteile.halle.kostenEurM2;
+  const baueHalle = async (x: number) => {
+    await page.getByTestId("werkzeug-halle").check();
+    for (const [id, v] of [["e-x", x], ["e-y", 23], ["e-b", 8], ["e-t", 15]] as [string, number][]) await page.getByTestId(id).fill(String(v));
+    await page.getByTestId("e-t").press("Enter");
+  };
+  const stelle = async (feld: typeof anzahl, n: number) => {
+    await feld.fill(String(n));
+    await feld.press("Enter");
+  };
+
+  // Eine Halle 8 m breit hat 2 Plätze, zwei nebeneinander 5
+  await page.getByTestId("menu-betriebshof").click();
+  await baueHalle(10);
+  await expect(anzahl).toHaveValue("0");
+  await expect(leistung).toHaveCount(0);
+  await expect(hinweis).toHaveText(/^Höchstens 2, für die ganze Halle\. Je Station 75\.000,00\s€, der Ausbau einer gekauften bringt 37\.500,00\s€\.$/);
+  await baueHalle(18);
+  await expect(hinweis).toContainText("Höchstens 5,");
+  await kaufePlan(page);
+  await page.getByTestId("werkzeug-auswahl").check();
+  await hallen.first().click();
+  await stelle(anzahl, 6);
+  await expect(meldung).toContainText(/Halle \d+: Höchstens 5 Ladestationen, so viele Plätze hat die Halle\./);
+  await expect(anzahl).toHaveValue("0");
+  await stelle(anzahl, 5);
+  await expect(meldung).toContainText(/Ladestationen jetzt 5, geplant für 375\.000,00\s€/);
+  await expect(anzahl).toBeFocused();
+  await summe(5 * preis);
+  await expect(ladepunkte).toHaveText("5");
+  await expect(kopf).toHaveText(/, ⚡ 5 Ladestationen 150 kW, davon 5 geplant$/);
+  await expect(zeichen).toHaveCount(1);
+  await expect(zeichen).toHaveText("⚡ 5 × 150 kW");
+  await expect(zeichen).toHaveAttribute("data-station", "neu");
+  await stelle(leistung, 300);
+  await expect(zeichen).toHaveText("⚡ 5 × 300 kW");
+  await summe(5 * preis);
+  await page.screenshot({ path: info.outputPath("halle-geplant.png") });
+  await stelle(anzahl, 4);
+  await expect(meldung).toContainText("Ladestationen jetzt 4, ohne weitere Kosten.");
+  await kaufePlan(page);
+  await expect(zeichen).toHaveAttribute("data-station", "da");
+  await expect(kopf).toHaveText(/, ⚡ 4 Ladestationen 300 kW$/);
+  // Ausbau einer gekauften planen und zurücknehmen
+  await stelle(anzahl, 3);
+  await expect(meldung).toContainText(/Ladestationen jetzt 3, Erstattung 37\.500,00\s€ beim Kauf/);
+  await expect(kopf).toHaveText(/, ⚡ 3 Ladestationen 300 kW, Ausbau von 1 Ladestation geplant$/);
+  await page.screenshot({ path: info.outputPath("halle-ausbau.png") });
+  await stelle(anzahl, 4);
+  await summe(0);
+  await page.getByTestId("editor-schliessen").click();
+
+  // Umsetzen in die Halle: Die Auswahl nennt die Stationen
+  const fz = page.getByTestId("fenster-fahrzeuge");
+  await page.getByTestId("menu-fahrzeuge").click();
+  await fz.getByTestId("fahrzeug-1").click();
+  const option = fz.getByTestId("fahrzeug-umsetzen").locator("option", { hasText: "Halle" });
+  await expect(option).toHaveText(/^Halle Nr\. \d+, ⚡ 4 Ladestationen 300 kW$/);
+  await fz.getByTestId("fahrzeug-umsetzen").selectOption((await option.getAttribute("value"))!);
+  await expect(fz.getByTestId("fahrzeug-platz-1")).toHaveText(/^Halle Nr\. \d+, ⚡ 4 Ladestationen 300 kW$/);
+  await fz.getByTestId("fenster-schliessen").click();
+
+  // Teilabriss: 2 von 4 haben noch Platz, der Bus bleibt in der Halle
+  await page.getByTestId("menu-betriebshof").click();
+  const start = await konto();
+  await hallen.last().click();
+  const erstattung = teil / 2 + preis;
+  await expect.poll(() => euroWert(page.getByTestId("auswahl-abreissen"))).toBeCloseTo(erstattung, 2);
+  await page.getByTestId("auswahl-abreissen").click();
+  await expect(meldung).toContainText(/2 Ladestationen haben in der Halle keinen Platz mehr und werden ausgebaut, davon Erstattung 75\.000,00\s€\./);
+  await summe(-erstattung);
+  await expect(zeichen).toHaveText("⚡ 2 × 300 kW");
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.screenshot({ path: info.outputPath("halle-teilabriss.png") });
+  await kaufePlan(page);
+  expect(await konto()).toBeCloseTo(start + erstattung, 2);
+
+  await page.reload();
+  await page.getByTestId("setup-weiter").click();
+  await expect(page.locator("#kopfleiste")).toBeVisible({ timeout: 30000 });
+  await page.getByTestId("fenster-katalog").getByTestId("fenster-schliessen").click();
+  await page.getByTestId("menu-betriebshof").click();
+  await expect(ladepunkte).toHaveText("2");
+  await expect(hallen).toHaveText(/, ⚡ 2 Ladestationen 300 kW$/);
+  await hallen.click();
+  await expect(anzahl).toHaveValue("2");
+  await expect(leistung).toHaveValue("300");
+  expect(fehler).toEqual([]);
+});

@@ -1,6 +1,6 @@
 import type { BetriebshofConfig } from "../config";
 import {
-  BEFAHRBAR, BUSANLAGE, BUSPLATZ, GEBAEUDE, groessterJeBauart, kleinsterBus, mindestmass, passtBus, platzbedarf, RAUM,
+  BEFAHRBAR, BUSANLAGE, BUSPLATZ, GEBAEUDE, groessterJeBauart, haeufigsteLeistung, kleinsterBus, mindestmass, passtBus, platzbedarf, RAUM,
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext, type Ladestation,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
@@ -107,6 +107,8 @@ export interface HofAnalyse {
   flaechen: Map<number, FlaechenInfo>;
   /** Kapazität je Verbund (Schlüssel: Verbund-Id) nach der Grundregel A3d-3. */
   verbundKapazitaet: Map<number, Kapazitaet>;
+  /** Ladestationen je Hallen-Verbund (Verbund-Id), auch ohne Zufahrt; fehlt ohne Station (A3d-25). */
+  hallenStationen: Map<number, { anzahl: number; ladeleistungKw: number }>;
   summe: HofSumme;
 }
 
@@ -200,7 +202,7 @@ export function hallenStreifenImVerbund(teile: Bauteil[], zugang: Map<number, Ko
 export const hallenPlaetzeImVerbund = (teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number => hallenStreifenImVerbund(teile, zugang, bus, cfg).length;
 
 /** Stellplatzflächen verschmelzen nur bei gleicher Platzgröße und Aufstellung (A3d-9a); andere Typen immer. */
-const gleicheFlaeche = (a: Bauteil, b: Bauteil) =>
+export const gleicheFlaeche = (a: Bauteil, b: Bauteil) =>
   !a.eigenstaendig && !b.eigenstaendig &&
   (a.typ !== "stellflaeche" || (a.platzKurzM === b.platzKurzM && a.platzLangM === b.platzLangM && a.aufstellung === b.aufstellung));
 
@@ -803,6 +805,13 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     verbundKapazitaet.set(v.id, ganz ? groessere(ganz, summeTeile) : summeTeile);
   }
 
+  const hallenStationen: HofAnalyse["hallenStationen"] = new Map();
+  for (const v of verbuende) {
+    if (v.typ !== "halle") continue;
+    const mit = alle.filter((b) => b.hallenStationen?.length && v.teile.includes(b.id)).map((b) => ({ kw: b.ladeleistungKw!, teil: b.id, n: b.hallenStationen!.length }));
+    if (mit.length) hallenStationen.set(v.id, { anzahl: mit.reduce((n, x) => n + x.n, 0), ladeleistungKw: haeufigsteLeistung(mit)! });
+  }
+
   const summe: HofSumme = {
     stellplaetze: 0, hallenplaetze: 0, flaechenplaetze: 0, abstellplaetze: 0, werkstattArbeitsplaetze: 0, zapfsaeulen: 0, ladepunkte: 0,
     waschBusseJeStunde: 0, lagereinheiten: 0, toilettenBeschaeftigte: 0, kuechenPlaetze: 0, pausenPlaetze: 0,
@@ -813,7 +822,10 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     if (k.art === "stellplatz") {
       summe.stellplaetze++;
       if (k.ladeleistungKw !== undefined) summe.ladepunkte++;
-    } else if (k.art === "halle") summe.hallenplaetze += k.plaetze;
+    } else if (k.art === "halle") {
+      summe.hallenplaetze += k.plaetze;
+      summe.ladepunkte += Math.min(k.plaetze, hallenStationen.get(v.id)?.anzahl ?? 0);
+    }
     else if (k.art === "stellflaeche") {
       const fl = flaechen.get(v.id)!;
       summe.flaechenplaetze += fl.erreichbar;
@@ -843,7 +855,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
   if (!alle.some((b) => b.typ === "werkstatt" && verbunden.has(b.id))) fehltFuerBetrieb.push("werkstatt");
   if (!alle.some((b) => b.typ === "buero" && verbunden.has(b.id))) fehltFuerBetrieb.push("buero");
   const gueltig = fehler.length === 0;
-  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, fahrFugen, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, nichtVerschmolzenGrund, flaechen, verbundKapazitaet, summe };
+  return { gueltig, betriebsbereit: gueltig && fehltFuerBetrieb.length === 0, fehler, warnungen, fehltFuerBetrieb, verbunden, zugang, torSeite, fahrNachbarn: nachbarn, fahrFugen, kapazitaet, verbuende, verbundVon, nichtVerschmolzen, nichtVerschmolzenGrund, flaechen, verbundKapazitaet, hallenStationen, summe };
 }
 
 /** Wie viele Busse dieser Größe kann der Hof abstellen? (Stellplätze, auf die er passt, plus Hallenplätze je Verbund.) */

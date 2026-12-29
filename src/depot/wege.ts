@@ -17,7 +17,7 @@ export interface HofPauschal {
   zurWerkstattS: number | null;
   zurWaschanlageS: number | null;
   zurTankstelleS: number | null;
-  /** Ladeplätze, Stellplätze und Flächenplätze mit Ladestation. */
+  /** Ladeplätze, Stellplätze, Flächenplätze und Hallen mit Ladestation. */
   zumLadeplatzS: number | null;
 }
 
@@ -237,7 +237,7 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
       zurWerkstattS: mittel(["werkstatt"]),
       zurWaschanlageS: mittel(["waschanlage"]),
       zurTankstelleS: mittel(["tankstelle"]),
-      zumLadeplatzS: mittel(["ladeplatz"], [...a.flaechen.values()].flatMap((fl) => [...fl.stationen.keys()].flatMap((nr) => flaechenPlaetze.get(`${fl.id}:${nr}`) ?? [])), hatStation),
+      zumLadeplatzS: mittel(["ladeplatz"], [...a.flaechen.values()].flatMap((fl) => [...fl.stationen.keys()].flatMap((nr) => flaechenPlaetze.get(`${fl.id}:${nr}`) ?? [])), (b) => hatStation(b) || a.hallenStationen.has(a.verbundVon.get(b.id)!.id)),
     },
   };
 }

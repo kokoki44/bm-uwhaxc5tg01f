@@ -16,9 +16,16 @@ import { oeffneFenster } from "./windows";
 
 type Reiter = "neu" | "gebraucht";
 
+/** Eintrag einer Halle mit Anzahl und Leistung ihrer Ladestationen (A3d-25). */
+export const hallenStationenText = (eintrag: string, { anzahl: n, ladeleistungKw: kw }: { anzahl: number; ladeleistungKw: number }): string =>
+  t(n === 1 ? "station.halleEintragEine" : "station.halleEintrag", { eintrag, n, kw });
+
 /** Text zu einem Platz; aus der Analyse des Hofs kommen die Platznummer auf einer Stellplatzfläche (A3d-11) und die Ladestation (A3d-25). */
 export function platzText(p: PlatzRef, a?: HofAnalyse | null): string {
-  if (p.art === "halle") return t("platz.halle", { nr: p.id });
+  if (p.art === "halle") {
+    const eintrag = t("platz.halle", { nr: p.id }), s = a?.hallenStationen.get(a.verbundVon.get(p.id)?.id ?? -1);
+    return s ? hallenStationenText(eintrag, s) : eintrag;
+  }
   const platz = p.art === "flaeche" ? t("platz.flaeche", { flaeche: p.id, nr: (a && platzNummer(a, p)) ?? t("platz.nrUnbekannt") }) : t("platz.stellplatz", { nr: p.id });
   const kw = a ? stationAn(a, p) : null;
   return kw === null ? platz : t("station.eintrag", { eintrag: platz, kw });

@@ -5,11 +5,13 @@ import {
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext, type StationsOrt,
 } from "../depot/hof";
 import { platzAbEcke, platzMass, platzUmPunkt, type PlatzLage } from "../depot/platz";
+import { hoechstensStationen } from "../depot/hallenstationen";
 import { kontakt, type Rechteck, type Seite } from "../depot/rechteck";
+import type { Verbund } from "../depot/verbund";
 import { berechneWege, type HofWege } from "../depot/wege";
 import { aendereFlaeche, hallenplatzJeBus, loeseMerkmale, ohneStationen, planeFlaechenAenderung, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
 import {
-  abrissErstattungEur, ausgebauteStationen, geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planBaueLadestation, planBaueLadestationAus, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
+  abrissErstattungEur, ausgebauteStationen, ausgebautInHalle, geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planBaueLadestation, planBaueLadestationAus, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeHallenStationen, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
   type HofPlan, type KaufPruefung, type PlanKontext, type SchrittFolgen,
 } from "../fleet/plan";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung, type FlaechenMuster, type FlaechenPlatz } from "../depot/stellflaeche";
@@ -20,6 +22,7 @@ import { torAnbindung } from "../world/standorte";
 import type { World } from "../world/world";
 import { begrenze, grenzen, radFaktor, verschiebe, zelleAn, zoome, type Grenzen } from "./ausschnitt";
 import { h } from "./dom";
+import { hallenStationenText } from "./fahrzeugmarkt";
 import { euro, zahl } from "./format";
 
 export interface EditorKontext {
@@ -55,6 +58,8 @@ const bezeichnung = (b: Bauteil): string => t("editor.bauteilNr", { nr: b.id, na
  * Leistung. null: keine.
  */
 type StationsStand = { art: "da" | "neu" | "weg"; kw: number } | null;
+/** Ladestationen einer Halle im Plan: Anzahl und Leistung, davon nur geplante, und gekaufte, deren Ausbau geplant ist. */
+type HallenStand = { anzahl: number; ladeleistungKw: number; neu: number; weg: number; andereLeistung: boolean } | null;
 
 /** Stelle auf dem Bildschirm, wie in Maus- und Zeigerereignissen. */
 interface Zeigerort {
@@ -464,6 +469,13 @@ export function oeffneEditor(k: EditorKontext): void {
     ...(s.fest ? [t(stationAufFlaeche() ? "editor.reihenFestStation" : "editor.reihenFest")] : []),
   ];
 
+  /** Ladestationen in Hallen ohne Platz (A3d-25). Beim Abriss nennt schon der Text davor die ganze Erstattung (`enthalten`). */
+  const hallenTexte = ({ hallenStationen: s }: SchrittFolgen, enthalten: boolean): string[] => {
+    if (!s) return [];
+    const erstattung = !s.erstattungEur ? t("station.halleOhneErstattung") : t(enthalten ? "station.halleErstattungDavon" : "station.halleErstattung", { erstattung: euro(s.erstattungEur) });
+    return [t(s.entfernt === 1 ? "station.halleEntfaelltEine" : "station.halleEntfallen", { n: s.entfernt, erstattung })];
+  };
+
   /** Sichtbare Folgen gelöster Merkmale (A3d-17). */
   const geloestTexte = (g: Geloest): string[] => [
     ...g.verschmolzen.map((id) => {
@@ -487,9 +499,9 @@ export function oeffneEditor(k: EditorKontext): void {
    * Nach jedem Schritt im Plan: neu rechnen und melden. Die Meldung der Aktion steht zuerst, dahinter Schutz und gelöste
    * Merkmale.
    */
-  function aenderung(text?: string, folgen?: SchrittFolgen) {
+  function aenderung(text?: string, folgen?: SchrittFolgen, erstattungGenannt = false) {
     rechne();
-    const texte = [...(text ? [text] : []), ...(folgen ? [...schutzTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
+    const texte = [...(text ? [text] : []), ...(folgen ? [...hallenTexte(folgen, erstattungGenannt), ...schutzTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
     if (texte.length) melde(texte.join(" "), true);
     frageVerwerfen(false);
     zeichne();
@@ -542,11 +554,19 @@ export function oeffneEditor(k: EditorKontext): void {
     );
     const knopfFuer = (b: Bauteil) => {
       const ohne = t(analyse.verbunden.has(b.id) ? "editor.listeneintrag" : "editor.listeneintragFehler", { name: bezeichnung(b), b: b.b, t: b.t });
-      const st = stationImPlan(b), n = b.stationen?.length ?? 0;
+      const st = stationImPlan(b), n = b.stationen?.length ?? 0, v = analyse.verbundVon.get(b.id)!;
+      if (b.typ === "halle") {
+        // Stationen gehören zur ganzen Halle: Bei mehreren Teilen stehen sie in der Überschrift
+        const eintrag = v.teile.length > 1 ? ohne : mitHallenStationen(ohne, hallenStand(v));
+        return listenKnopf(b, neu.has(b.id) ? t("plan.geplant", { eintrag }) : gebautesTeil(b.id)?.eigenstaendig !== b.eigenstaendig ? t("plan.geaendert", { eintrag }) : eintrag);
+      }
       const eintrag = n ? t(n === 1 ? "station.eintragEine" : "station.eintragAnzahl", { eintrag: ohne, n }) : hatStation(b) ? t("station.eintrag", { eintrag: ohne, kw: b.ladeleistungKw! }) : ohne;
       const text = neu.has(b.id) ? t("plan.geplant", { eintrag })
         : st && st.art !== "da" ? mitStation(ohne, st)
         : geaendert.has(b.id) ? t("plan.geaendert", { eintrag }) : eintrag;
+      return listenKnopf(b, text);
+    };
+    const listenKnopf = (b: Bauteil, text: string) => {
       const knopf = h("button", { type: "button", class: "listeneintrag", "aria-pressed": String(b.id === ausgewaehlt), "data-testid": `bauteil-${b.id}`, text });
       knopf.addEventListener("click", () => ((ausgewaehlt = b.id), (ausgewaehlterPlatz = null), zeichne()));
       return knopf;
@@ -557,7 +577,7 @@ export function oeffneEditor(k: EditorKontext): void {
         const teile = v.teile.map((id) => hof.bauteile.find((b) => b.id === id)!);
         if (teile.length < 2) return [knopfFuer(teile[0])];
         return [
-          h("p", { class: "verbundkopf", "data-testid": `verbund-${v.id}`, text: t("editor.verbund", { name: bauteilName(v.typ), n: teile.length, kapazitaet: kapazitaetText(analyse.verbundKapazitaet.get(v.id)!) }) }),
+          h("p", { class: "verbundkopf", "data-testid": `verbund-${v.id}`, text: mitHallenStationen(t("editor.verbund", { name: bauteilName(v.typ), n: teile.length, kapazitaet: kapazitaetText(analyse.verbundKapazitaet.get(v.id)!) }), hallenStand(v)) }),
           ...teile.map(knopfFuer),
         ];
       }),
@@ -582,6 +602,30 @@ export function oeffneEditor(k: EditorKontext): void {
   const stationAmPlatz = (fl: FlaechenInfo, pl: FlaechenPlatz): StationsStand => {
     const s = fl.stationen.get(pl.nr), alt = s ? null : ausgebaut.find((x) => x.platz === pl);
     return s ? { art: gekaufteStationen.has(s.id) ? "da" : "neu", kw: s.ladeleistungKw } : alt ? { art: "weg", kw: alt.station.ladeleistungKw } : null;
+  };
+  /** Ladestationen eines Hallen-Verbunds; null: keine, auch kein geplanter Ausbau. */
+  const hallenStand = (v: Verbund): HallenStand => {
+    if (v.typ !== "halle") return null;
+    const s = analyse.hallenStationen.get(v.id), gekauft = new Set(gebaut.bauteile.flatMap((b) => b.hallenStationen ?? []));
+    // Zerfällt eine Halle, steht der Ausbau nur beim Rest mit der kleinsten Id
+    const ausgebaute = ausgebautInHalle(plan, gebaut, v.teile, k.ctx).filter((x) => Math.min(...x.halle.map((id) => analyse.verbundVon.get(id)?.id ?? Infinity)) === v.id);
+    if (!s && !ausgebaute.length) return null;
+    const teile = hof.bauteile.filter((b) => v.teile.includes(b.id));
+    return {
+      anzahl: s?.anzahl ?? 0, ladeleistungKw: s?.ladeleistungKw ?? ausgebaute[0].kw, weg: ausgebaute.length,
+      neu: teile.flatMap((b) => b.hallenStationen ?? []).filter((id) => !gekauft.has(id)).length,
+      andereLeistung: !!s && gebaut.bauteile.some((b) => b.hallenStationen?.some((id) => teile.some((x) => x.hallenStationen?.includes(id))) && b.ladeleistungKw !== s.ladeleistungKw),
+    };
+  };
+  /** Eintrag einer Halle mit ihren Ladestationen und dem, was davon geplant ist. */
+  const mitHallenStationen = (eintrag: string, s: HallenStand): string => {
+    if (!s) return eintrag;
+    return [
+      s.anzahl ? hallenStationenText(eintrag, s) : eintrag,
+      ...(s.neu ? [t("station.halleGeplant", { n: s.neu })] : []),
+      ...(s.weg ? [t(s.weg === 1 ? "station.halleAusbauEine" : "station.halleAusbau", { n: s.weg })] : []),
+      ...(s.andereLeistung ? [t("station.halleLeistung")] : []),
+    ].join(", ");
   };
   /** Eintrag eines Platzes mit seiner Ladestation. */
   const mitStation = (eintrag: string, s: StationsStand): string => {
@@ -625,12 +669,47 @@ export function oeffneEditor(k: EditorKontext): void {
     return [ein];
   }
 
+  /** Ladestationen der ausgewählten Halle (A3d-25): Anzahl für den ganzen Verbund, darunter die Leistung, wenn es welche gibt. */
+  function hallenAuswahl(b: Bauteil, v: Verbund): Node[] {
+    const s = analyse.hallenStationen.get(v.id), hoechstens = hoechstensStationen(analyse, v), name = bezeichnung(b);
+    const feld = h("input", { id: "e-halle-stationen", type: "number", min: 0, max: hoechstens, step: 1, value: s?.anzahl ?? 0, disabled: !hoechstens, "data-testid": "halle-stationen", "aria-describedby": "e-halle-hinweis" });
+    feld.addEventListener("change", () => {
+      const e = feld.value === "" ? null : planSetzeHallenStationen(plan, planKontext, b.id, Number(feld.value));
+      if (!e?.ok) {
+        melde(e?.fehler === "zuViele" ? t(e.hoechstens === 1 ? "station.halleZuVieleEine" : "station.halleZuViele", { name, n: e.hoechstens }) : t("station.halleUngueltig"));
+        feld.value = String(s?.anzahl ?? 0);
+        return;
+      }
+      const werte = { name, n: e.anzahl, kosten: euro(e.kostenEur), erstattung: euro(e.erstattungEur) };
+      aenderung(e.kostenEur > 0 ? t("station.halleMehr", werte) : e.erstattungEur > 0 ? t("station.halleWeniger", werte) : t("station.halleOhneKosten", werte));
+      auswahl.querySelector<HTMLElement>("[data-testid=halle-stationen]")?.focus();
+    });
+    const erreichbar = analyse.verbunden.has(b.id);
+    return [
+      h("div", { class: "zweispaltig" }, h("label", { for: "e-halle-stationen", text: t("station.halleAnzahl") }), feld),
+      h("p", { id: "e-halle-hinweis", class: "hilfe", "data-testid": "halle-stationen-hinweis", text: hoechstens ? t("station.halleHinweis", { n: hoechstens, kosten: euro(cfg.ladestationEur), erstattung: euro(cfg.ladestationEur * cfg.abrissErstattung) }) : t("station.halleKeinPlatz") }),
+      ...(s && !erreichbar ? [h("p", { class: "warnung", "data-testid": "halle-stationen-warnung", text: t("station.halleNichtErreichbar") })] : []),
+      ...(s ? [leistungsFeld(b.id, s.ladeleistungKw)] : []),
+    ];
+  }
+
   /** Seiten eines einzelnen Stellplatzes, an denen ein Fahrweg oder Tor liegt. */
   const zufahrtSeiten = (b: Bauteil) => new Set(hof.bauteile.filter((x) => BEFAHRBAR.includes(x.typ)).map((x) => kontakt(b, x)?.seite));
 
   /** Kennzeichen der Ladestation: Streifen am Ende des Platzes, das nicht an der Zufahrt liegt, auch neben einem Bus zu sehen. */
-  function stationsZeichen(b: Rechteck, { art: stand, kw }: NonNullable<StationsStand>, zufahrt: ReadonlySet<Seite | undefined>): SVGElement {
-    const hoch = b.t >= b.b, weg = stand === "weg";
+  function stationsZeichen(b: Rechteck, { art, kw }: NonNullable<StationsStand>, zufahrt: ReadonlySet<Seite | undefined>): SVGElement {
+    return zeichenStreifen(b, b.t >= b.b, art, t("station.zeichen", { kw }), zufahrt);
+  }
+  /** Kennzeichen einer Halle: ein Streifen mit der Anzahl am größten Teil, gegenüber seiner Zufahrt. */
+  function hallenZeichen(v: Verbund, s: NonNullable<HallenStand>): SVGElement {
+    const teil = hof.bauteile.filter((b) => v.teile.includes(b.id)).reduce((p, q) => (q.b * q.t > p.b * p.t ? q : p));
+    const zugang = [...(analyse.zugang.get(teil.id) ?? [])].sort((p, q) => q.bis - q.von - (p.bis - p.von))[0]?.seite;
+    const hoch = zugang ? zugang === "n" || zugang === "s" : teil.t >= teil.b;
+    return zeichenStreifen(teil, hoch, !s.anzahl ? "weg" : s.neu || s.weg || s.andereLeistung ? "neu" : "da", t("station.zeichenHalle", { n: s.anzahl, kw: s.ladeleistungKw }), new Set([zugang]));
+  }
+  /** Streifen quer über ein Ende des Rechtecks, `hoch`: am Nord- oder Südende. */
+  function zeichenStreifen(b: Rechteck, hoch: boolean, stand: NonNullable<StationsStand>["art"], inhalt: string, zufahrt: ReadonlySet<Seite | undefined>): SVGElement {
+    const weg = stand === "weg";
     const dicke = Math.min(cfg.rangierraumM, (hoch ? b.t : b.b) / 4);
     const s: Rechteck = hoch
       ? { x: b.x, y: zufahrt.has("n") && !zufahrt.has("s") ? b.y + b.t - dicke : b.y, b: b.b, t: dicke }
@@ -645,7 +724,7 @@ export function oeffneEditor(k: EditorKontext): void {
       g.append(linie(s.y, s.y + s.t), linie(s.y + s.t, s.y));
       return g;
     }
-    const inhalt = t("station.zeichen", { kw }), x = s.x + s.b / 2, y = s.y + s.t / 2;
+    const x = s.x + s.b / 2, y = s.y + s.t / 2;
     const groesse = Math.min(dicke * 0.75, ((hoch ? s.b : s.t) * 0.9) / (inhalt.length * 0.7));
     const text = NS("text", { x, y, style: `font-size: min(${groesse}px, var(--schrift-max))`, "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text, ...(hoch ? {} : { transform: `rotate(-90 ${x} ${y})` }) });
     text.textContent = inhalt;
@@ -683,6 +762,7 @@ export function oeffneEditor(k: EditorKontext): void {
       zeilen.push(h("p", { "data-testid": "auswahl-anbindung", text: anb ? t("editor.anbindung", { m: zahl(anb.distM), strasse: anb.strasse || t("grundstueck.ohneName") }) : t("editor.keineAnbindung") }));
     }
     if (b.typ === "ladeplatz") zeilen.push(leistungsFeld(b.id, b.ladeleistungKw ?? cfg.ladeleistungKw.standard));
+    if (b.typ === "halle" && v) zeilen.push(...hallenAuswahl(b, v));
     if (b.typ === "stellplatz") zeilen.push(...stationsAuswahl(b.id, bezeichnung(b), stationImPlan(b)));
     const erstattung = abrissErstattungEur(plan, planKontext, b.id, analyse);
     const abriss = h("button", { type: "button", "data-testid": "auswahl-abreissen", text: neu && !erstattung ? t("plan.entfernen") : t("editor.abreissen", { erstattung: euro(erstattung) }) });
@@ -695,7 +775,7 @@ export function oeffneEditor(k: EditorKontext): void {
       if (e.stationenVerlegt) texte.push(e.stationenVerlegt === 1 ? t("station.verlegtEine") : t("station.verlegt", { n: e.stationenVerlegt }));
       if (e.stationenEntfernt) texte.push(e.stationenEntfernt === 1 ? t("station.mitAbgerissenEine") : t("station.mitAbgerissen", { n: e.stationenEntfernt }));
       ausgewaehlt = null;
-      aenderung(texte.join(" "), e);
+      aenderung(texte.join(" "), e, true);
     });
     zeilen.push(abriss);
     auswahl.replaceChildren(...zeilen.filter((z): z is Node => !!z));
@@ -939,6 +1019,10 @@ export function oeffneEditor(k: EditorKontext): void {
     for (const b of hof.bauteile) {
       const stand = stationImPlan(b);
       if (stand) svg.append(stationsZeichen(b, stand, zufahrtSeiten(b)));
+    }
+    for (const v of analyse.verbuende) {
+      const stand = hallenStand(v);
+      if (stand) svg.append(hallenZeichen(v, stand));
     }
     for (const fl of analyse.flaechen.values())
       for (const pl of fl.muster.plaetze) {
