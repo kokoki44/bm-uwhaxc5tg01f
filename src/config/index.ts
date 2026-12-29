@@ -289,6 +289,14 @@ export interface BetriebshofConfig {
     randAnteil: number;
     randMinM: number;
     maxRasterLinien: number;
+    /** Größte Schrift der Bauteilnamen auf dem Bildschirm, damit sie vergrößert nichts verdecken. */
+    schriftHoechstPx: number;
+    /**
+     * Zoom der Draufsicht (A3d-22): kleinster Ausschnitt an der kurzen Seite in m, Stufe je Knopfdruck, Stufe je 100
+     * Bildpunkte am Mausrad, Bildpunkte je Zeile, höchstens gewertete Bildpunkte je Ereignis, Verstärkung beim Aufziehen
+     * mit zwei Fingern, Anteil des Ausschnitts je Pfeiltaste, Bewegung in Bildpunkten, die noch als Klick gilt.
+     */
+    zoom: Record<"minAusschnittM" | "knopfStufe" | "radStufe" | "radZeilePx" | "radHoechstPx" | "aufziehenFaktor" | "verschiebenAnteil" | "klickToleranzPx", number>;
     farben: Record<"grund" | "grundRand" | "raster" | "bauteilRand" | "text" | "torRand" | "nichtVerbunden" | "auswahl" | "weg", string>;
   };
   seitenabstandM: number;

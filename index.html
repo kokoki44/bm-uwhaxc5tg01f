@@ -92,7 +92,13 @@
       #editor .werkzeuge { border: 1px solid #d6d6d6; border-radius: 4px; margin: 8px 0; padding: 4px 8px; }
       #editor .option { display: flex; align-items: center; gap: 6px; margin: 2px 0; cursor: pointer; }
       #editor .farbfeld { width: 14px; height: 14px; border: 1px solid #333; display: inline-block; flex: none; }
-      .editor-mitte { position: relative; overflow: hidden; }
+      .editor-mitte { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+      .editor-zoom { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--flaeche); border-bottom: 1px solid #c8c8c8; font-size: 13px; }
+      .editor-zoom button { flex: none; min-width: 2.4em; white-space: nowrap; }
+      .editor-zoom .hilfe { margin: 0; }
+      .editor-ansicht { flex: 1; min-height: 0; }
+      .editor-ansicht:focus-visible { outline-offset: -3px; }
+      .editor-ansicht.verschiebt svg { cursor: grabbing; }
       .editor-mitte svg { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; font-family: system-ui, sans-serif; }
       .listeneintrag { display: block; width: 100%; text-align: left; margin: 2px 0; font-size: 12px; }
       #menueleiste { position: absolute; top: calc(var(--kopf) + 12px); left: 12px; z-index: 4; display: none; flex-direction: column; gap: 4px; }

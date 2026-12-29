@@ -14,6 +14,7 @@ import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
 import { torAnbindung } from "../world/standorte";
 import type { World } from "../world/world";
+import { begrenze, grenzen, radFaktor, verschiebe, zoome, type Grenzen } from "./ausschnitt";
 import { h } from "./dom";
 import { euro, zahl } from "./format";
 
@@ -42,6 +43,12 @@ const NS = (tag: string, attrs: Record<string, string | number> = {}): SVGElemen
 export const bauteilName = (typ: BauteilTyp): string => t(`bauteil.${typ}` as TextKey);
 const symbol = (typ: BauteilTyp): string => t(`bauteil.symbol.${typ}` as TextKey);
 const bezeichnung = (b: Bauteil): string => t("editor.bauteilNr", { nr: b.id, name: bauteilName(b.typ) });
+
+/** Stelle auf dem Bildschirm, wie in Maus- und Zeigerereignissen. */
+interface Zeigerort {
+  clientX: number;
+  clientY: number;
+}
 
 let offen: { el: HTMLElement; schliessen(): void } | null = null;
 
@@ -164,7 +171,19 @@ export function oeffneEditor(k: EditorKontext): void {
 
   // Mitte: Draufsicht
   const svg = NS("svg", { "data-testid": "editor-flaeche", role: "img", "aria-label": t("editor.flaeche") }) as SVGSVGElement;
-  const mitte = h("div", { class: "editor-mitte" }, svg);
+  // Zoom und Verschieben (A3d-22): Knöpfe über der Draufsicht; sie nimmt den Fokus, damit die Tasten nur dort wirken
+  const zoomKnopf = (id: string, text: string, name: string | undefined, tun: () => void) => {
+    const b = h("button", { type: "button", "data-testid": `zoom-${id}`, "aria-label": name, title: name, text });
+    b.addEventListener("click", tun);
+    return b;
+  };
+  const zoomLeiste = h("div", { class: "editor-zoom", role: "group", "aria-label": t("editor.zoom.gruppe") },
+    zoomKnopf("plus", t("editor.zoom.plus"), t("editor.zoom.plusName"), () => zoomeMitte(cfg.zeichnung.zoom.knopfStufe)),
+    zoomKnopf("minus", t("editor.zoom.minus"), t("editor.zoom.minusName"), () => zoomeMitte(1 / cfg.zeichnung.zoom.knopfStufe)),
+    zoomKnopf("ganz", t("editor.zoom.ganz"), undefined, () => setzeAusschnitt(null)),
+    h("p", { id: "e-zoomhinweis", class: "hilfe", text: t("editor.zoom.hinweis") }));
+  const ansicht = h("div", { class: "editor-ansicht", tabindex: 0, role: "application", "aria-label": t("editor.flaeche"), "aria-describedby": "e-zoomhinweis", "data-testid": "editor-ansicht" }, svg);
+  const mitte = h("div", { class: "editor-mitte" }, zoomLeiste, ansicht);
 
   // Rechte Spalte: Prüfung und Auswahl
   const pruefung = h("div", { "data-testid": "editor-pruefung", "aria-live": "polite" });
@@ -179,6 +198,7 @@ export function oeffneEditor(k: EditorKontext): void {
   offen = {
     el,
     schliessen() {
+      groesse.disconnect();
       el.remove();
       document.body.classList.remove("im-editor");
       offen = null;
@@ -541,10 +561,34 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   let vorschau: SVGElement | null = null;
+  /** Sichtbarer Ausschnitt in Hofmetern; null zeigt den ganzen Hof, auch nach einem Zukauf. */
+  let ausschnitt: Rechteck | null = null;
+  function hofGrenzen(): Grenzen {
+    const { width, height } = svg.getBoundingClientRect();
+    return grenzen(hof.grundstueck.flaeche, width > 0 && height > 0 ? width / height : 1, cfg.zeichnung);
+  }
+  /** Setzt den Ausschnitt in den Grenzen des Hofs. Gezeichnet wird dabei nichts neu. */
+  function setzeAusschnitt(neu: Rechteck | null) {
+    const g = hofGrenzen();
+    const a = neu ? begrenze(neu, g) : g.ganz;
+    ausschnitt = neu && a.t < g.ganz.t - 1e-9 ? a : null;
+    svg.setAttribute("viewBox", `${a.x} ${a.y} ${a.b} ${a.t}`);
+    // Bauteilnamen wachsen mit, aber nur bis zu dieser Schriftgröße in Hofmetern
+    svg.style.setProperty("--schrift-max", `${(a.b / (svg.getBoundingClientRect().width || a.b)) * cfg.zeichnung.schriftHoechstPx}px`);
+    // Unter dem ruhenden Zeiger liegt jetzt eine andere Stelle
+    if (zeiger) zeigerBewegt(zeiger);
+  }
+  const sichtbar = () => ausschnitt ?? hofGrenzen().ganz;
+  function zoomeMitte(faktor: number) {
+    const a = sichtbar();
+    setzeAusschnitt(zoome(a, [a.x + a.b / 2, a.y + a.t / 2], faktor, hofGrenzen()));
+  }
+  const groesse = new ResizeObserver(() => setzeAusschnitt(ausschnitt));
+  groesse.observe(svg);
+
   function zeichne() {
     const f = hof.grundstueck.flaeche;
-    const rand = Math.max(cfg.zeichnung.randMinM, Math.max(f.b, f.t) * cfg.zeichnung.randAnteil);
-    svg.setAttribute("viewBox", `${f.x - rand} ${f.y - rand} ${f.b + 2 * rand} ${f.t + 2 * rand}`);
+    setzeAusschnitt(ausschnitt);
     svg.replaceChildren();
     const defs = NS("defs");
     const muster = NS("pattern", { id: "schraffur", width: 2, height: 2, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
@@ -575,7 +619,7 @@ export function oeffneEditor(k: EditorKontext): void {
       const beschriftung = verbunden ? symbol(b.typ) : t("editor.symbolFehler", { symbol: symbol(b.typ) });
       // Schrift passt in das Rechteck: höchstens 45 % der kurzen Seite und so schmal, dass der Text in die Breite passt
       const groesse = Math.max(0.6, Math.min(4, Math.min(b.b, b.t) * 0.45, (b.b * 0.9) / (beschriftung.length * 0.6)));
-      const text = NS("text", { x: b.x + b.b / 2, y: b.y + b.t / 2, "font-size": groesse, "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text, "pointer-events": "none" });
+      const text = NS("text", { x: b.x + b.b / 2, y: b.y + b.t / 2, style: `font-size: min(${groesse}px, var(--schrift-max))`, "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text, "pointer-events": "none" });
       text.textContent = beschriftung;
       g.append(text);
       svg.append(g);
@@ -626,11 +670,13 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   // Maus: Ziehen baut mit dem gewählten Werkzeug, Klick wählt ein Bauteil aus
-  const hofPunkt = (e: PointerEvent): [number, number] => {
+  const hofPunkt = (e: Zeigerort): [number, number] => {
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
     return [p.x, p.y];
   };
   const amRaster = (v: number) => Math.round(v / raster) * raster;
+  /** Letzte Stelle des Mauszeigers über der Draufsicht. */
+  let zeiger: Zeigerort | null = null;
   let start: [number, number] | null = null;
   let startRoh: [number, number] | null = null;
   /** Eingabefelder vor dem Ziehen und das zuletzt gezeigte Rechteck einer Stellplatzfläche. */
@@ -698,7 +744,19 @@ export function oeffneEditor(k: EditorKontext): void {
     bauKosten.textContent = `${kostenText("stellflaeche", r)} ${plaetzeText(m)}`;
   }
 
+  /**
+   * Verschieben mit der rechten oder mittleren Maustaste oder mit Strg und der linken, bei "Auswählen" auch nur mit der
+   * linken. Bis zur Toleranz bleibt es ein Klick.
+   */
+  let zieht: { von: Zeigerort; ausschnitt: Rechteck; bewegt: boolean } | null = null;
+  const beendeZiehen = () => {
+    zieht = null;
+    ansicht.classList.remove("verschiebt");
+  };
   svg.addEventListener("pointerdown", (e) => {
+    const nurSchieben = e.button !== 0 || e.ctrlKey;
+    if (nurSchieben || werkzeug === "auswahl") zieht = { von: { clientX: e.clientX, clientY: e.clientY }, ausschnitt: sichtbar(), bewegt: false };
+    if (nurSchieben) return svg.setPointerCapture(e.pointerId);
     startRoh = hofPunkt(e);
     start = [amRaster(startRoh[0]), amRaster(startRoh[1])];
     svg.setPointerCapture(e.pointerId);
@@ -710,6 +768,17 @@ export function oeffneEditor(k: EditorKontext): void {
   };
   const bauteilAn = ([x, y]: [number, number]) => hof.bauteile.find((b) => x >= b.x && x <= b.x + b.b && y >= b.y && y <= b.y + b.t);
   svg.addEventListener("pointermove", (e) => {
+    zeiger = { clientX: e.clientX, clientY: e.clientY };
+    if (!zieht) return zeigerBewegt(zeiger);
+    const dx = e.clientX - zieht.von.clientX, dy = e.clientY - zieht.von.clientY;
+    if (!zieht.bewegt && Math.hypot(dx, dy) <= cfg.zeichnung.zoom.klickToleranzPx) return;
+    zieht.bewegt = true;
+    ansicht.classList.add("verschiebt");
+    const a = zieht.ausschnitt, jePunkt = a.b / svg.getBoundingClientRect().width;
+    setzeAusschnitt(verschiebe(a, -dx * jePunkt, -dy * jePunkt, hofGrenzen()));
+  });
+  /** Vorschau zum Zeiger, auch wenn sich nur der Ausschnitt darunter bewegt hat. */
+  function zeigerBewegt(e: Zeigerort) {
     if (werkzeug === "stellplatz") {
       // Der Platz folgt dem Zeiger ohne gedrückte Taste; über einem Bauteil wählt der Klick aus, dort gibt es keine Vorschau
       const p = hofPunkt(e);
@@ -719,9 +788,55 @@ export function oeffneEditor(k: EditorKontext): void {
     const r = rechteckAus(hofPunkt(e));
     const rahmen = zeichneVorschau(werkzeug, r);
     if (werkzeug === "stellflaeche") zeigeFlaechenVorschau(rahmen, r);
+  }
+  svg.addEventListener("pointerleave", () => {
+    zeiger = null;
+    if (werkzeug === "stellplatz") zeigeBaukosten();
   });
-  svg.addEventListener("pointerleave", () => werkzeug === "stellplatz" && zeigeBaukosten());
+  svg.addEventListener("pointercancel", () => {
+    beendeZiehen();
+    start = startRoh = null;
+    entferneVorschau();
+  });
+  // Die mittlere Taste startet sonst das automatische Scrollen, die rechte öffnet das Menü des Browsers
+  svg.addEventListener("mousedown", (e) => {
+    if (e.button === 0) return;
+    e.preventDefault();
+    ansicht.focus({ preventScroll: true });
+  });
+  svg.addEventListener("contextmenu", (e) => e.preventDefault());
+  svg.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (zieht?.bewegt) return;
+    zeiger = { clientX: e.clientX, clientY: e.clientY };
+    setzeAusschnitt(zoome(sichtbar(), hofPunkt(e), radFaktor(e, cfg.zeichnung.zoom), hofGrenzen()));
+    // Taste schon gedrückt, aber noch nicht bewegt: Das Verschieben beginnt am neuen Ausschnitt
+    if (zieht) zieht = { von: zeiger, ausschnitt: sichtbar(), bewegt: false };
+  }, { passive: false });
+  // WebKit (Safari, Desktop-App auf macOS) meldet Aufziehen nicht als Rad, sondern mit eigenen Ereignissen und dem Maßstab seit Beginn
+  let massstab = 1;
+  for (const typ of ["gesturestart", "gesturechange"])
+    svg.addEventListener(typ, (e) => {
+      e.preventDefault();
+      const g = e as Event & Zeigerort & { scale: number };
+      if (typ === "gesturechange" && g.scale > 0) setzeAusschnitt(zoome(sichtbar(), hofPunkt(g), g.scale / massstab, hofGrenzen()));
+      massstab = typ === "gesturestart" || !(g.scale > 0) ? 1 : g.scale;
+    });
+  ansicht.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const a = sichtbar(), w = cfg.zeichnung.zoom;
+    const pfeil = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
+    if (pfeil) setzeAusschnitt(verschiebe(a, pfeil[0] * a.b * w.verschiebenAnteil, pfeil[1] * a.t * w.verschiebenAnteil, hofGrenzen()));
+    else if (e.key === "+" || e.key === "=") zoomeMitte(w.knopfStufe);
+    else if (e.key === "-") zoomeMitte(1 / w.knopfStufe);
+    else if (e.key === "0") setzeAusschnitt(null);
+    else return;
+    e.preventDefault();
+  });
   svg.addEventListener("pointerup", (e) => {
+    const verschoben = zieht?.bewegt ?? false;
+    beendeZiehen();
+    if (verschoben) start = startRoh = null;
     if (!start || !startRoh) return;
     const p = hofPunkt(e);
     const r = rechteckAus(p);

@@ -101,6 +101,17 @@
       "randAnteil": 0.04,
       "randMinM": 3,
       "maxRasterLinien": 400,
+      "schriftHoechstPx": 32,
+      "zoom": {
+        "minAusschnittM": 15,
+        "knopfStufe": 1.5,
+        "radStufe": 1.25,
+        "radZeilePx": 33,
+        "radHoechstPx": 200,
+        "aufziehenFaktor": 5,
+        "verschiebenAnteil": 0.15,
+        "klickToleranzPx": 4
+      },
       "farben": {
         "grund": "#ffffff",
         "grundRand": "#333333",

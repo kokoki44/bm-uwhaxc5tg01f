@@ -262,6 +262,7 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Regressionstest:
 Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Tests:
 
 1. Einzelner Stellplatz in fester Größe (A3d-21): Platzgröße wählen, jeder Klick setzt einen Platz, die Ausrichtung ergibt sich aus dem Fahrweg. Die Vorschau folgt dem Zeiger und warnt schon vor dem Klick, wenn dort kein Bus hinkommt. Vorher wurde der ganze gezogene Bereich ein einziger Platz. "P: Stellplatzfläche" steht in der Liste jetzt direkt unter "P: Stellplatz".
+2. Zoom und Verschieben in der Draufsicht (A3d-22): Mausrad, Knöpfe und Tasten zoomen, rechte oder mittlere Maustaste und Pfeiltasten verschieben. Bauen und Auswählen treffen auch vergrößert genau, der Ausschnitt bleibt dabei stehen.
 
 ## Merkposten für spätere Etappen
 
