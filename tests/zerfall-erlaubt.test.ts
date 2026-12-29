@@ -11,7 +11,7 @@ import { geplanteBelegung, kaufePlan, neuerPlan, planBaue, planKaufeZu, planReis
 const cfg = config.betriebshof;
 const SOLO: BusMass = { laengeM: 12, breiteM: 2.55, bauart: "Solo" };
 const ctx: HofKontext = { cfg, busse: [{ laengeM: 5.998, breiteM: 1.993, bauart: "Mini" }, SOLO] };
-const PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht" };
+const PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht", gasseM: 3.5 };
 const r = (x: number, y: number, b: number, t: number): Rechteck => ({ x, y, b, t });
 const an = (h: Betriebshof) => analysiereHof(h, ctx);
 const auf = (id: number, x: number, y: number): PlatzRef => ({ art: "flaeche", id, x, y });
@@ -97,7 +97,7 @@ describe("Schritte, durch die eine Fläche zerfällt", () => {
       // Stichwege enden an Gassen, die es einzeln oder verschmolzen gibt, sonst zerfiele kaum eine Fläche
       const b = 32 + z(8), hoehen = [[17, 31], [31, 17], [17, 31, 17]][z(3)], teile: [BauteilTyp, Rechteck][] = [["tor", r(0, 100, 4, 7)], ["fahrweg", r(4, 0, 4, 107)]];
       const flaechen = hoehen.map((t, j) => r(12, 10 + hoehen.slice(0, j).reduce((p, q) => p + q, 0), b, t));
-      const gassen = [r(12, 10, b, hoehen.reduce((p, q) => p + q, 0)), ...flaechen].flatMap((x) => stellflaechenMuster(x, 3.45, 13.5, "senkrecht", cfg.stellflaeche.gassenbreiteM).gassen);
+      const gassen = [r(12, 10, b, hoehen.reduce((p, q) => p + q, 0)), ...flaechen].flatMap((x) => stellflaechenMuster(x, 3.45, 13.5, "senkrecht", 3.5).gassen);
       const stich = () => r(8, Math.floor(gassen[z(gassen.length)].y), 4, 5);
       teile.push(["fahrweg", stich()], ...flaechen.map((x): [BauteilTyp, Rechteck] => ["stellflaeche", x]));
       const leer = welt(teile, []).gebaut, frei = freiePlaetze(leer, an(leer), [], SOLO, cfg).map((x) => x.platz as PlatzRef & { art: "flaeche" });

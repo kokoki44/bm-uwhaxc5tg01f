@@ -5,7 +5,7 @@ import {
 } from "./plaetze";
 import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse } from "../depot/analyse";
 import {
-  abreissen, baueLadestation, baueLadestationAus, flaechenTeilAn, hatStation, ladeHof, pruefeWachstum, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type Ladestation, type StationsOrt, type ZukaufFehler,
+  abreissen, baueLadestation, baueLadestationAus, flaechenTeilAn, hatStation, ladeHof, ohneUngueltigeGasse, pruefeWachstum, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type Ladestation, type StationsOrt, type ZukaufFehler,
 } from "../depot/hof";
 import { enthaelt, flaecheM2, ueberlappt, type Rechteck, type Seite } from "../depot/rechteck";
 import { hallenVerbuende, hoechstensStationen, ordneHallenStationen, setzeHallenStationen } from "../depot/hallenstationen";
@@ -533,7 +533,7 @@ export function ladePlan(json: string, gebaut: Betriebshof): HofPlan {
     umzuege: ladeUmzuege(o.umzuege),
     schritte: o.schritte.map((s) => ({
       neu: s.neu.map(Number),
-      alt: s.alt.map(([i, b]): [number, Bauteil] => [i, b]),
+      alt: s.alt.map(([i, b]): [number, Bauteil] => [i, ohneUngueltigeGasse(b)]),
       ...(s.grundstueck ? { grundstueck: { flaeche: { ...s.grundstueck.flaeche }, kaufpreisEur: s.grundstueck.kaufpreisEur } } : {}),
       ...(s.umzuege ? { umzuege: ladeUmzuege(s.umzuege) } : {}),
     })),

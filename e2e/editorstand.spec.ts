@@ -198,7 +198,7 @@ test("Stellplatzfläche: Platzauswahl behält den Fokus, und der Bau einer zweit
   await page.getByTestId("zukauf-meter").fill("60");
   await page.getByTestId("zukauf-kaufen").click();
   await baue(page, "fahrweg", [46, 23, 4, 77]);
-  await baue(page, "stellflaeche", [6, 65, 40, 31]);
+  await baue(page, "stellflaeche", [6, 65, 40, 32]);
   const platz = page.getByTestId("auswahl-platz"), weg = page.getByTestId("auswahl-platz-weg");
   await platz.focus();
   await platz.selectOption({ label: "Platz 5" });

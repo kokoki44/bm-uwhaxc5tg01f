@@ -14,7 +14,7 @@ const cfg = config.betriebshof;
 const MINI: BusMass = { laengeM: 5.998, breiteM: 1.993, bauart: "Mini" };
 const SOLO: BusMass = { laengeM: 12.0, breiteM: 2.55, bauart: "Solo" };
 const ctx: HofKontext = { cfg, busse: [MINI, SOLO] };
-const SOLO_PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht" };
+const SOLO_PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht", gasseM: 3.5 };
 
 function hof(b = 200, t = 120): Betriebshof {
   return neuerHof({ standortId: 1, standortName: "Test", ursprung: [10, 53.7], flaeche: { x: 0, y: 0, b, t }, preisEurM2: 200, kaufpreisEur: 0 });
@@ -48,7 +48,7 @@ describe("B1: Verschmelzen senkt die erreichbaren Plätze nie (A3d-3, Kriterium 
   it("Verbund hätte nur 56 statt 28 + 56 erreichbare Plätze: die Flächen bleiben getrennt, 84 Plätze", () => {
     const { h, a, b } = stapel(false);
     // Handrechnung: A 28 Plätze (eine Reihe), B 56 (ein Modul); der Verbund 100 × 48 hätte 84 Plätze, davon nur 56 an angeschlossenen Gassen
-    const ganz = stellflaechenMuster({ x: 12, y: 10, b: 100, t: 48 }, 3.45, 13.5, "senkrecht", cfg.stellflaeche.gassenbreiteM);
+    const ganz = stellflaechenMuster({ x: 12, y: 10, b: 100, t: 48 }, 3.45, 13.5, "senkrecht", 3.5);
     expect(ganz.plaetze).toHaveLength(84);
     const an = analysiereHof(h, ctx);
     expect(an.verbundVon.get(a.id)!.teile).toEqual([a.id]);
@@ -454,7 +454,7 @@ describe("Fehler 2: Teilabriss, Busse auf dem Rest rücken auf den nächsten fre
 });
 
 describe("Fehler 3: Platzgröße oder Aufstellung ändern, Plätze vorher und nachher (A3d-13)", () => {
-  const GROSS: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 16.5, aufstellung: "senkrecht" }; // 15-m-Bus
+  const GROSS: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 16.5, aufstellung: "senkrecht", gasseM: 3.5 }; // 15-m-Bus
   /** Tor im Westen, Stammweg x 16 bis 20 (auf Wunsch weggelassen), Flächen nach Vorgabe. */
   function mit(flaechen: [Rechteck, FlaechenWahl][], anschluss = true) {
     const h = hof(), k = kasse();
@@ -514,7 +514,7 @@ describe("Fehler 3: Platzgröße oder Aufstellung ändern, Plätze vorher und na
 });
 
 describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach der Abnahme von 3d)", () => {
-  const STANDARD: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 15, aufstellung: "senkrecht" };
+  const STANDARD: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 15, aufstellung: "senkrecht", gasseM: 3.5 };
   type Seiten = { n?: boolean; w?: boolean; s?: boolean };
   /** Fahrweg im Westen der Flächen (x 16 bis 20), am Querweg im Norden angeschlossen. */
   const WEST: Rechteck = { x: 16, y: 4, b: 4, t: 150 };
@@ -931,7 +931,7 @@ describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach 
 });
 
 describe("F1: Zukauf an der Torseite, ohne Anschluss behalten die Busse ihren Platz (A3d-17)", () => {
-  const STANDARD: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 15, aufstellung: "senkrecht" };
+  const STANDARD: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 15, aufstellung: "senkrecht", gasseM: 3.5 };
   const alleDa = (h: Betriebshof, belegt: Belegung[]) => alleBusseHabenPlatz(h, analysiereHof(h, ctx), belegt, cfg);
   /** Bau wie im Editor: mit Schutz, danach überflüssige Merkmale lösen. */
   function editorBau(h: Betriebshof, k: Kasse, typ: BauteilTyp, r: Rechteck, belegt: Belegung[], f?: FlaechenWahl) {
@@ -1245,7 +1245,7 @@ describe("Standardplatz für Solobusse bis 13,5 m (A3d-7)", () => {
 
 describe("B5 bis B8: Hinweise, Beispielhof, Platzgröße, Texte", () => {
   it("B5: ungenutzte Restfläche 60 × 40 senkrecht: 2.400 − 34 × 3,45 × 13,5 − 60 × 3,5 = 606 m²", () => {
-    const m = stellflaechenMuster({ x: 0, y: 0, b: 60, t: 40 }, 3.45, 13.5, "senkrecht", cfg.stellflaeche.gassenbreiteM);
+    const m = stellflaechenMuster({ x: 0, y: 0, b: 60, t: 40 }, 3.45, 13.5, "senkrecht", 3.5);
     expect(ungenutztM2(m.ungenutzt)).toBe(606);
     expect(t("editor.flaeche.restHinweis", { m: "606" })).toContain("606 m²");
   });

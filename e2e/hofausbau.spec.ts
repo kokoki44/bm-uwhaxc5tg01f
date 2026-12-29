@@ -102,7 +102,7 @@ test("Alte Fläche mit Plätzen für 12-m-Busse: \"Bisherige Größe\" ist vorau
   await baue(page, "fahrweg", { x: 46, y: 23, b: 4, t: 77 });
   await baue(page, "stellflaeche", { x: 6, y: 40, b: 40, t: 31 });
   await kaufePlan(page);
-  // Spielstand wie vor der Korrektur: Platz 3,45 × 13,5 m. Im Einrichtungsdialog läuft kein Spiel, das speichern könnte
+  // Spielstand wie vor der Korrektur: Platz 3,45 × 13,5 m, keine gespeicherte Gassenbreite (A3d-27). Im Einrichtungsdialog läuft kein Spiel, das speichern könnte
   await page.evaluate(() => (window as unknown as { __spieltest: { speichern(): Promise<boolean> } }).__spieltest.speichern());
   await page.reload();
   await expect(page.getByTestId("setup-stand")).toBeVisible();
@@ -118,7 +118,9 @@ test("Alte Fläche mit Plätzen für 12-m-Busse: \"Bisherige Größe\" ist vorau
           g.onsuccess = () => {
             const rec = g.result;
             const hof = JSON.parse(rec.payload.betriebshof);
-            Object.assign(hof.bauteile.find((b: { typ: string }) => b.typ === "stellflaeche"), { platzKurzM: 3.45, platzLangM: 13.5 });
+            const flaeche = hof.bauteile.find((b: { typ: string }) => b.typ === "stellflaeche");
+            Object.assign(flaeche, { platzKurzM: 3.45, platzLangM: 13.5 });
+            delete flaeche.gasseM;
             rec.payload.betriebshof = JSON.stringify(hof);
             s.put(rec, "autosave");
           };
@@ -134,7 +136,7 @@ test("Alte Fläche mit Plätzen für 12-m-Busse: \"Bisherige Größe\" ist vorau
   await page.getByTestId("menu-betriebshof").click();
   await page.getByTestId("editor-liste").locator("button", { hasText: "Stellplatzfläche" }).click();
 
-  // Tiefe 31 m: Doppelreihe mit 13,5 m langen Plätzen (30,5 m), mit 15,0 m nur eine Reihe
+  // Tiefe 31 m: Doppelreihe mit 13,5 m langen Plätzen (30,5 m, mit 4 m Gasse 31 m), mit 15,0 m nur eine Reihe
   const groesse = page.getByTestId("auswahl-flaeche-groesse"), aendern = page.getByTestId("auswahl-flaeche-aendern");
   const bisher = groesse.locator("option", { hasText: "Bisherige Größe" });
   await expect(groesse.locator("option:checked")).toHaveText("Bisherige Größe (12 × 2,6 m)");
@@ -422,7 +424,7 @@ test("Hofausbau: Stellplatzfläche, Weg zu einem Platz, Verbund, nicht verschmol
   await expect(page.getByTestId("flaeche-platzgroesse").locator("option").first()).toContainText("Längster Bus im Fuhrpark");
   await page.getByTestId("flaeche-aufstellung").selectOption("senkrecht");
   for (const [id, v] of [["e-x", 6], ["e-y", 45], ["e-b", 40], ["e-t", 40]] as const) await page.getByTestId(id).fill(String(v));
-  // Tiefe 40 m: eine Doppelreihe (2 × 13,7 + 3,5 m), je Reihe ⌊40 / 3,45⌋ = 11 Plätze
+  // Tiefe 40 m: eine Doppelreihe (2 × 13,7 + 4 m), je Reihe ⌊40 / 3,45⌋ = 11 Plätze
   await expect(page.getByTestId("editor-baukosten")).toContainText("Plätze: 22, Fahrgassen: 1.");
   await page.getByTestId("e-t").press("Enter");
   await expect(page.getByTestId("editor-meldung")).toContainText("Stellplatzfläche");

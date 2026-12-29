@@ -10,7 +10,7 @@ import { geplanteBelegung, kaufePlan, ladePlan, neuerPlan, planBaue, planKaufeZu
 const cfg = config.betriebshof;
 const SOLO: BusMass = { laengeM: 12, breiteM: 2.55, bauart: "Solo" };
 const ctx: HofKontext = { cfg, busse: [{ laengeM: 5.998, breiteM: 1.993, bauart: "Mini" }, SOLO] };
-const PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht" };
+const PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht", gasseM: 3.5 };
 const r = (x: number, y: number, b: number, t: number): Rechteck => ({ x, y, b, t });
 const an = (h: Betriebshof) => analysiereHof(h, ctx);
 const reich = (): Kasse => ({ kontostandEur: 1e9 });

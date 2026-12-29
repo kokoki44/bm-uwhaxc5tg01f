@@ -30,7 +30,7 @@ test("Rechte Spalte: Was nach einer Änderung eingegeben wird, übersteht das ve
   await page.getByTestId("zukauf-meter").fill("60");
   await page.getByTestId("zukauf-kaufen").click();
   await baue(page, "fahrweg", [46, 23, 4, 77]);
-  await baue(page, "stellflaeche", [6, 65, 40, 31]);
+  await baue(page, "stellflaeche", [6, 65, 40, 32]);
   await page.getByTestId("werkzeug-auswahl").check();
   const platz = page.getByTestId("auswahl-platz"), aufstellung = page.getByTestId("auswahl-flaeche-aufstellung"), groesse = page.getByTestId("auswahl-flaeche-groesse");
   const kw = page.getByTestId("auswahl-ladeleistung"), ja = page.getByTestId("auswahl-flaeche-aendern-ja"), zeichen = page.getByTestId("station-zeichen");

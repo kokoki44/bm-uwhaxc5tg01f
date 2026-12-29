@@ -1,6 +1,6 @@
 import type { BetriebshofConfig } from "../config";
 import {
-  analysiereHof, analysierePlaetze, hallenPlaetzeImVerbund, hallenStreifenImVerbund, mindestmassImVerbund, type AnalyseSpeicher, type HallenStreifen, type HofAnalyse, type HofSumme, type PlatzAnalyse,
+  analysiereHof, analysierePlaetze, hallenPlaetzeImVerbund, hallenStreifenImVerbund, mindestmassImVerbund, nurAndereGasse, type AnalyseSpeicher, type HallenStreifen, type HofAnalyse, type HofSumme, type PlatzAnalyse,
 } from "../depot/analyse";
 import {
   bauen, flaechenTeilAn, passtBus, platzbedarf, setzeStationen, unterMindestmass, zukaufen, type Bauteil, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
@@ -11,7 +11,7 @@ import type { Rechteck, Seite } from "../depot/rechteck";
 import { platzAn, type FlaechenPlatz, type Reihen } from "../depot/stellflaeche";
 import { zufahrtRundum } from "../depot/hallenstationen";
 import { SEITEN, seitenTiefe, ueberlappt } from "../depot/rechteck";
-import { bildeVerbuende, type Verbund } from "../depot/verbund";
+import { beruehrenSich, bildeVerbuende, type Verbund } from "../depot/verbund";
 
 /**
  * Platz eines Busses im Betriebshof: ein Stellplatz (ein Bus) oder ein Platz in einer Halle. In der Halle ist `id` ein
@@ -538,7 +538,8 @@ export function loeseMerkmale(hof: Betriebshof, busse: Belegung[], ctx: HofKonte
  * verschmelzen lassen oder ihre Reihen drehen. Verlöre ein Bus seinen Platz, schützt `schuetzeBelegte`; hilft das nicht,
  * wird nicht gebaut. Ist ein Platz schon vorher nicht erreichbar (nach einem Zukauf, vor dem neuen Tor), soll es ihn danach
  * noch geben, das sperrt den Bau aber nicht. Busse ohne Platz im Muster zählen nicht. Ein Teil unter dem Mindestmaß
- * wird nur gebaut, wenn es tatsächlich mit einem Nachbarn verschmilzt (A3d-19; Regression Prüfung 3d, B4). Geprüft wird
+ * wird nur gebaut, wenn es tatsächlich mit einem Nachbarn verschmilzt (A3d-19; Regression Prüfung 3d, B4); hindert es nur
+ * die Gassenbreite des Nachbarn, ist das der Grund (A3d-27). Geprüft wird
  * an einer Kopie des Hofs; erst dann wird gebaut und abgebucht. `getrennt` und `fest` nennen die neuen Merkmale.
  * Verlöre eine Ladestation ihren Platz, wird nicht gebaut, auch wenn er schon vorher nicht erreichbar war (A3d-25).
  * Darf eine Fläche dabei zerfallen (`mitZerfall`), nennt `zugeordnet` die neuen Bezüge der Busse; der Aufrufer setzt sie.
@@ -559,7 +560,10 @@ export function baueMitBelegung(
     const ohne = stationen ? baueMitBelegung(ohneStationen(hof), { ...kasse }, typ, r, busse, ctx, flaeche) : null;
     return { ok: false, fehler: ohne?.ok ? "ladestation" : ohne?.fehler ?? "belegterPlatz" };
   }
-  if (unterMindestmass(typ, r, ctx) && (analysierePlaetze(probe, ctx).verbundVon.get(p.bauteil.id)?.teile.length ?? 0) < 2) return { ok: false, fehler: "zuKlein" };
+  if (unterMindestmass(typ, r, ctx) && (analysierePlaetze(probe, ctx).verbundVon.get(p.bauteil.id)?.teile.length ?? 0) < 2) {
+    const amNachbarn = hof.bauteile.some((b) => beruehrenSich(b, p.bauteil, ctx.cfg) && nurAndereGasse(b, p.bauteil, ctx.cfg));
+    return { ok: false, fehler: amNachbarn ? "zuKleinGasse" : "zuKlein" };
+  }
   const e = bauen(hof, kasse, typ, r, ctx, flaeche);
   if (!e.ok) return e;
   wendeSchutzAn(hof, schutz);
@@ -630,12 +634,13 @@ export function zukaufenMitBelegung(
 
 /**
  * Teil einer Stellplatzfläche mit neuen Einstellungen. Festgehaltene Reihen gelten nur für die bisherigen, sonst bliebe
- * eine andere Aufstellung ohne Wirkung; dieselbe Wahl ändert nichts.
+ * eine andere Aufstellung ohne Wirkung; dieselbe Wahl ändert nichts. Die Gasse bekommt die Breite neuer Flächen, wenn die Wahl
+ * keine nennt (A3d-27); ändert sich nur sie, bleiben festgehaltene Reihen, sonst verlören Busse ohne Not ihren Platz.
  */
-function mitWahl(b: Bauteil, wahl: FlaechenWahl): Bauteil {
+function mitWahl(b: Bauteil, wahl: FlaechenWahl, cfg: BetriebshofConfig): Bauteil {
   const { reihenFest, ...rest } = b;
   const gleicheWahl = b.platzKurzM === wahl.platzKurzM && b.platzLangM === wahl.platzLangM && b.aufstellung === wahl.aufstellung;
-  return { ...rest, ...wahl, ...(gleicheWahl && reihenFest ? { reihenFest } : {}) };
+  return { ...rest, gasseM: cfg.stellflaeche.gassenbreiteM, ...wahl, ...(gleicheWahl && reihenFest ? { reihenFest } : {}) };
 }
 
 /**
@@ -647,7 +652,7 @@ export function aendereFlaeche(hof: Betriebshof, bauteilId: number, wahl: Flaech
   const a = analysierePlaetze(hof, ctx);
   const v = a.verbundVon.get(bauteilId);
   if (!v || v.typ !== "stellflaeche") return false;
-  const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl) : b)) };
+  const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl, ctx.cfg) : b)) };
   const stationen = stationsBelegung(hof);
   if (belegung.length || stationen.length) {
     const n = analysierePlaetze(probe, ctx), erreichbare = stationen.filter((b) => platzFrei(hof, a, [], b.mass, b.platz, ctx.cfg, b.busId));
@@ -655,8 +660,9 @@ export function aendereFlaeche(hof: Betriebshof, bauteilId: number, wahl: Flaech
   }
   for (const b of hof.bauteile) {
     if (!v.teile.includes(b.id)) continue;
-    if (!mitWahl(b, wahl).reihenFest) delete b.reihenFest;
-    Object.assign(b, wahl);
+    const neu = mitWahl(b, wahl, ctx.cfg);
+    if (!neu.reihenFest) delete b.reihenFest;
+    Object.assign(b, neu);
   }
   return true;
 }
@@ -683,7 +689,7 @@ export function planeFlaechenAenderung(
   const a = analysierePlaetze(hof, ctx);
   const v = a.verbundVon.get(bauteilId);
   if (!v || v.typ !== "stellflaeche") return null;
-  const n = analysierePlaetze({ ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl) : b)) }, ctx);
+  const n = analysierePlaetze({ ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl, ctx.cfg) : b)) }, ctx);
   const zaehle = (an: PlatzAnalyse, ids: number[]): PlatzZahl => {
     const flaechen = [...new Set(ids.map((id) => an.verbundVon.get(id)!.id))].map((id) => an.flaechen.get(id)!);
     return { alle: flaechen.reduce((s, f) => s + f.muster.plaetze.length, 0), erreichbar: flaechen.reduce((s, f) => s + f.erreichbar, 0) };

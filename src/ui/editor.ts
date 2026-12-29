@@ -1,5 +1,5 @@
 import { config } from "../config";
-import { analysiereHof, type FlaechenInfo, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
+import { analysiereHof, type FlaechenInfo, type HofAnalyse, type HofMeldung, type Kapazitaet, type TrennGrund } from "../depot/analyse";
 import {
   BAUBAR, BEFAHRBAR, baukostenEur, groessterJeBauart, hatStation, mindestmass, passtBus, pruefeLage, zukaufHoechstM, zukaufKostenEur,
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext, type StationsOrt,
@@ -15,7 +15,7 @@ import {
   type HofPlan, type KaufPruefung, type PlanKontext, type SchrittFolgen,
 } from "../fleet/plan";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung, type FlaechenMuster, type FlaechenPlatz } from "../depot/stellflaeche";
-import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
+import { gasseVon, laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
 import { torAnbindung } from "../world/standorte";
@@ -470,7 +470,7 @@ export function oeffneEditor(k: EditorKontext): void {
   }
   function baufehlerText(fehler: BauFehler, typ: BauteilTyp): string {
     const m = mindestmass(typ, k.ctx);
-    return t(`editor.baufehler.${fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang) });
+    return t(`editor.baufehler.${fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang), gasse: zahl(cfg.stellflaeche.gassenbreiteM) });
   }
 
   /** Meldung unter dem Bauen: Fehler rot mit Warnzeichen, Erfolg neutral. */
@@ -483,7 +483,7 @@ export function oeffneEditor(k: EditorKontext): void {
   /** Gibt es Ladestationen auf Flächen, nennen die Hinweise zum Schutz sie mit (A3d-25). */
   const stationAufFlaeche = () => hof.bauteile.some((b) => b.stationen?.length);
   /** Warum ein Teil nicht verschmolzen ist. */
-  const trennGrund = (grund: "form" | "einstellungen" | "belegt") => t(grund === "belegt" && stationAufFlaeche() ? "editor.nichtVerschmolzen.belegtStation" : `editor.nichtVerschmolzen.${grund}`);
+  const trennGrund = (grund: TrennGrund) => t(grund === "belegt" && stationAufFlaeche() ? "editor.nichtVerschmolzen.belegtStation" : `editor.nichtVerschmolzen.${grund}`, { gasse: zahl(cfg.stellflaeche.gassenbreiteM) });
 
   /** Hinweise zu den Merkmalen, die belegte Plätze schützen (A3d-17). */
   const schutzTexte = (s: Partial<Schutz>): string[] => [
@@ -969,7 +969,10 @@ export function oeffneEditor(k: EditorKontext): void {
     const neuGroesse = h("select", { id: "e-neu-groesse", "data-testid": "auswahl-flaeche-groesse" }, ...groessen.map((g) => h("option", { value: g.wert, text: g.text, selected: g === aktuell })));
     const neuAufstellung = h("select", { id: "e-neu-aufstellung", "data-testid": "auswahl-flaeche-aufstellung" },
       ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: t(`aufstellung.${a}`), selected: a === b.aufstellung })));
-    const aendern = h("button", { type: "button", "data-testid": "auswahl-flaeche-aendern", text: t("editor.flaeche.aendern") });
+    // Eine Fläche mit schmaleren Gassen aus einem älteren Spielstand bekommt dabei die neue Breite, auch bei gleicher Größe (A3d-27)
+    const gasse = gasseVon(b, cfg), gasseNeu = cfg.stellflaeche.gassenbreiteM;
+    if (gasse !== gasseNeu) out.push(h("p", { class: "hilfe", "data-testid": "auswahl-flaeche-gasse", text: t("editor.flaeche.gasseAlt", { alt: zahl(gasse), neu: zahl(gasseNeu) }) }));
+    const aendern = h("button", { type: "button", "data-testid": "auswahl-flaeche-aendern", text: gasse === gasseNeu ? t("editor.flaeche.aendern") : t("editor.flaeche.aendernGasse", { gasse: zahl(gasseNeu) }) });
     const bestaetigen = h("button", { type: "button", class: "primaer", "data-testid": "auswahl-flaeche-aendern-ja", hidden: true, text: t("editor.flaeche.aendernJa") });
     const neueWahl = (): FlaechenWahl => ({ ...groessen.find((x) => x.wert === neuGroesse.value)!.wahl, aufstellung: neuAufstellung.value as Aufstellung });
     const aendere = () => {

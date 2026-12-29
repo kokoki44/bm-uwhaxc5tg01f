@@ -137,7 +137,7 @@
     "stellplatzEinrastenM": 5,
     "verbundKontaktMinM": 1,
     "verbundTypen": ["halle", "werkstatt", "tankstelle", "waschanlage", "lager", "buero", "toilette", "kueche", "pausenraum", "stellflaeche"],
-    "stellflaeche": { "gassenbreiteM": 3.5, "standardBus": { "laengeM": 13.5, "breiteM": 2.55 } },
+    "stellflaeche": { "gassenbreiteM": 4, "gassenbreiteAltM": 3.5, "standardBus": { "laengeM": 13.5, "breiteM": 2.55 } },
     "wendeflaecheMinM": 27,
     "hofGeschwindigkeitKmh": 10,
     "waschDurchsatzProStunde": 10,

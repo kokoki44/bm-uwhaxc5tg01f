@@ -154,7 +154,7 @@ const schritte: { name: string; seit: string; run?: (c: Ctx) => Promise<void> | 
       const a = analysiereHof(hof, ctx);
       expect(a.gueltig).toBe(true);
       expect(a.betriebsbereit).toBe(true);
-      // eine Reihe (13,7 + 3,5 m ≤ 18 m), ⌊37 / 3,45⌋ = 10 Plätze, alle über die Fahrgasse erreichbar
+      // eine Reihe (13,7 + 4 m ≤ 18 m), ⌊37 / 3,45⌋ = 10 Plätze, alle über die Fahrgasse erreichbar
       expect(a.flaechen.get(e.bauteil.id)).toMatchObject({ erreichbar: 10 });
       expect(a.summe.flaechenplaetze).toBe(10);
       // Bus auf Platz 1 der Fläche umsetzen

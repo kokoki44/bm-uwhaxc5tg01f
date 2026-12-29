@@ -30,7 +30,7 @@ function hoechstensBehalten(hof: Betriebshof, a: HofAnalyse, v: Verbund, ctx: Ho
 }
 
 /** Hallen-Verbünde eines Hofs, ohne ihn ganz zu analysieren. */
-export const hallenVerbuende = (hof: Betriebshof, ctx: HofKontext): Verbund[] => bildeVerbuende(hof.bauteile.filter((b) => b.typ === "halle"), ctx.cfg, gleicheFlaeche).verbuende;
+export const hallenVerbuende = (hof: Betriebshof, ctx: HofKontext): Verbund[] => bildeVerbuende(hof.bauteile.filter((b) => b.typ === "halle"), ctx.cfg, gleicheFlaeche(ctx.cfg)).verbuende;
 
 /** Verteilt neue Stationen auf die Teile eines Verbunds: der Reihe nach, jedes bis zu seinen eigenen Plätzen, der Rest ins erste. */
 function legeAb(hof: Betriebshof, a: HofAnalyse, v: Verbund, ids: readonly number[]): void {

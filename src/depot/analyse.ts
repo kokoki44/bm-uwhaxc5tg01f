@@ -1,6 +1,6 @@
 import type { BetriebshofConfig } from "../config";
 import {
-  BEFAHRBAR, BUSANLAGE, BUSPLATZ, GEBAEUDE, groessterJeBauart, haeufigsteLeistung, kleinsterBus, mindestmass, passtBus, platzbedarf, RAUM,
+  BEFAHRBAR, BUSANLAGE, BUSPLATZ, gasseVon, GEBAEUDE, groessterJeBauart, haeufigsteLeistung, kleinsterBus, mindestmass, passtBus, platzbedarf, RAUM,
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext, type Ladestation,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
@@ -80,6 +80,9 @@ export interface Fuge {
   partner: number;
 }
 
+/** Warum ein Teil nicht mit dem gleichartigen Teil daneben verschmolzen ist; "gasse": nur die Fahrgassen sind verschieden breit (A3d-27). */
+export type TrennGrund = "form" | "einstellungen" | "gasse" | "belegt";
+
 export interface HofAnalyse {
   gueltig: boolean;
   betriebsbereit: boolean;
@@ -105,7 +108,7 @@ export interface HofAnalyse {
   /** Stellplatzflächen, die sich berühren, aber nicht verschmolzen sind, weil sie kein Rechteck bilden oder weniger Plätze hätten (A3d-9a). */
   nichtVerschmolzen: number[];
   /** Grund je Teil, das ein gleichartiges Teil berührt, aber nicht verschmolzen ist (Hinweis im Editor). */
-  nichtVerschmolzenGrund: Map<number, "form" | "einstellungen" | "belegt">;
+  nichtVerschmolzenGrund: Map<number, TrennGrund>;
   /** Stellplatzflächen je Verbund-Id (A3d-10). */
   flaechen: Map<number, FlaechenInfo>;
   /** Kapazität je Verbund (Schlüssel: Verbund-Id) nach der Grundregel A3d-3. */
@@ -216,20 +219,26 @@ export function hallenStreifenImVerbund(teile: Bauteil[], zugang: Map<number, Ko
 /** Plätze einer Halle als Teil eines Verbunds: Zahl der Streifen. */
 export const hallenPlaetzeImVerbund = (teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number => hallenStreifenImVerbund(teile, zugang, bus, cfg).length;
 
-/** Stellplatzflächen verschmelzen nur bei gleicher Platzgröße und Aufstellung (A3d-9a); andere Typen immer. */
-export const gleicheFlaeche = (a: Bauteil, b: Bauteil) =>
-  !a.eigenstaendig && !b.eigenstaendig &&
-  (a.typ !== "stellflaeche" || (a.platzKurzM === b.platzKurzM && a.platzLangM === b.platzLangM && a.aufstellung === b.aufstellung));
+const gleicheEinstellungen = (a: Bauteil, b: Bauteil) =>
+  a.typ !== "stellflaeche" || (a.platzKurzM === b.platzKurzM && a.platzLangM === b.platzLangM && a.aufstellung === b.aufstellung);
+
+/** Trennt zwei Stellplatzflächen mit gleicher Platzgröße und Aufstellung nur die Breite der Fahrgassen (A3d-27)? */
+export const nurAndereGasse = (a: Bauteil, b: Bauteil, cfg: BetriebshofConfig): boolean =>
+  a.typ === "stellflaeche" && b.typ === "stellflaeche" && gleicheEinstellungen(a, b) && gasseVon(a, cfg) !== gasseVon(b, cfg);
+
+/** Stellplatzflächen verschmelzen nur bei gleicher Platzgröße, Aufstellung und Gassenbreite (A3d-9a, A3d-27); andere Typen immer. */
+export const gleicheFlaeche = (cfg: BetriebshofConfig) => (a: Bauteil, b: Bauteil) =>
+  !a.eigenstaendig && !b.eigenstaendig && gleicheEinstellungen(a, b) && !nurAndereGasse(a, b, cfg);
 
 /**
- * Fahrflächen je Gasse, an denen die Gasse angeschlossen ist (A3d-10): an einem ihrer Enden über die ganze Gassenbreite
- * ein erreichbares Tor oder ein Fahrweg, oder mehrere aneinanderstoßende, die das Ende zusammen decken. Die beiden Enden
+ * Fahrflächen je Gasse, an denen die Gasse angeschlossen ist (A3d-10): an einem ihrer Enden auf mindestens der kleinsten
+ * Zufahrtsbreite (3,5 m) ein erreichbares Tor oder ein Fahrweg, oder mehrere aneinanderstoßende zusammen. Die beiden Enden
  * zählen nie zusammen. Leere Liste: nicht angeschlossen.
  */
-function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bauteil[]): number[][] {
+function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): number[][] {
+  const breite = cfg.zufahrtMinM;
   return muster.gassen.map((g) => {
     const enden: Seite[] = g.b >= g.t ? ["w", "o"] : ["n", "s"];
-    const breite = g.b >= g.t ? g.t : g.b;
     const d = fahrErreichbar.find((x) => {
       const k = kontakt(g, x);
       return !!k && enden.includes(k.seite) && k.bis - k.von >= breite - 1e-6;
@@ -245,8 +254,8 @@ function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bautei
 
 /** Plätze im Muster und davon erreichbare Plätze (an einer angeschlossenen Gasse). */
 function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig, reihen?: Reihen): { alle: number; erreichbar: number } {
-  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM, reihen);
-  const an = gassenAnschluss(m, fahrErreichbar);
+  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, gasseVon(e, cfg), reihen);
+  const an = gassenAnschluss(m, fahrErreichbar, cfg);
   return { alle: m.plaetze.length, erreichbar: m.plaetze.filter((pl) => an[pl.gasse].length > 0).length };
 }
 
@@ -390,7 +399,7 @@ export function kapazitaetVon(b: Bauteil, zugang: Kontakt[], ctx: HofKontext): K
 
 /** Kapazität einer Stellplatzfläche: Plätze nach dem Muster (A3d-9) über das Rechteck r mit den Einstellungen von e; `reihen` für einen Verbund (A3d-9a). */
 export function flaechenKapazitaet(r: Rechteck, e: Bauteil, cfg: BetriebshofConfig, reihen?: Reihen): Kapazitaet {
-  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM, reihen);
+  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, gasseVon(e, cfg), reihen);
   return { art: "stellflaeche", plaetze: m.plaetze.length, platzKurzM: e.platzKurzM!, platzLangM: e.platzLangM!, aufstellung: e.aufstellung! };
 }
 
@@ -707,7 +716,7 @@ interface PlatzRechnung extends PlatzAnalyse {
 /**
  * Zwischenergebnisse für viele Proben desselben Hofs: Der Schutz belegter Plätze (A3d-17) versucht viele Trennungen, die
  * sich nur in den Merkmalen `eigenstaendig` und `reihenFest` unterscheiden. Ein Speicher gilt nur für Höfe, in denen
- * Teile mit derselben Id bis auf diese Merkmale und die Ladestationen gleich sind; Teile und Grundstück dürfen wechseln.
+ * Teile mit derselben Id bis auf diese Merkmale, die Gassenbreite und die Ladestationen gleich sind; Teile und Grundstück dürfen wechseln.
  */
 export type AnalyseSpeicher = Map<string, NetzSpeicher>;
 
@@ -717,17 +726,20 @@ interface NetzSpeicher {
   zugang: Map<number, Kontakt[]>;
   /** Teile, die sich berühren, nach den Ids aller Teile. */
   paare: Map<string, [number, number][]>;
-  /** Plätze einer Fläche für sich allein. */
-  jeTeil: Map<number, { alle: number; erreichbar: number }>;
-  /** Je Gruppe von Flächen (Ids und festgehaltene Reihen): Richtung der Reihen, oder null, wenn sie nicht verschmilzt. */
+  /** Plätze einer Fläche für sich allein (`mitGasse`). */
+  jeTeil: Map<string, { alle: number; erreichbar: number }>;
+  /** Je Gruppe von Flächen (Ids, Gassenbreite und festgehaltene Reihen): Richtung der Reihen, oder null, wenn sie nicht verschmilzt. */
   reihen: Map<string, Reihen | null>;
-  /** Je Flächen-Verbund (Ids und Richtung der Reihen). */
+  /** Je Flächen-Verbund (Ids, Gassenbreite und Richtung der Reihen). */
   flaechen: Map<string, FlaechenPlaetze>;
   /** Je Hallen-Verbund (Ids): Hat er mindestens einen Platz? */
   hallen: Map<string, boolean>;
   /** Fertige Rechnungen nach Teilen und Merkmalen. */
   fertig: Map<string, PlatzRechnung>;
 }
+
+/** Id und gespeicherte Gassenbreite eines Teils als Schlüssel im Speicher. */
+const mitGasse = (b: Bauteil): string => (b.gasseM === undefined ? `${b.id}` : `${b.id}g${b.gasseM}`);
 
 /** Wert aus dem Speicher, beim ersten Mal gerechnet. */
 function merke<K, V>(m: Map<K, V>, k: K, rechne: () => V): V {
@@ -742,7 +754,7 @@ function rechnePlaetze(hof: Betriebshof, ctx: HofKontext, speicher: AnalyseSpeic
   const s = merke(speicher, [f.x, f.y, f.b, f.t, ...fahr.map((b) => b.id)].join(), (): NetzSpeicher => ({
     netz: fahrnetz(f, fahr, cfg), zugang: new Map(), paare: new Map(), jeTeil: new Map(), reihen: new Map(), flaechen: new Map(), hallen: new Map(), fertig: new Map(),
   }));
-  return merke(s.fertig, alle.map((b) => `${b.id}${b.eigenstaendig ? "e" : ""}${b.reihenFest ?? ""}`).join(), () => {
+  return merke(s.fertig, alle.map((b) => `${mitGasse(b)}${b.eigenstaendig ? "e" : ""}${b.reihenFest ?? ""}`).join(), () => {
     const { erreichbar, fahrErreichbar } = s.netz;
     const zugang = new Map<number, Kontakt[]>();
     for (const b of alle) {
@@ -751,10 +763,10 @@ function rechnePlaetze(hof: Betriebshof, ctx: HofKontext, speicher: AnalyseSpeic
     }
     // Gewählte Richtung der Reihen je Flächen-Verbund (Schlüssel: kleinste Id)
     const reihenVon = new Map<number, Reihen>();
-    const jeTeil = (b: Bauteil) => merke(s.jeTeil, b.id, () => flaechenPlaetze(b, b, fahrErreichbar, cfg));
-    const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche, (g) => {
+    const jeTeil = (b: Bauteil) => merke(s.jeTeil, mitGasse(b), () => flaechenPlaetze(b, b, fahrErreichbar, cfg));
+    const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche(cfg), (g) => {
       if (g[0].typ !== "stellflaeche") return true;
-      const reihen = merke(s.reihen, g.map((b) => `${b.id}${b.reihenFest ?? ""}`).join(), () => verbundReihen(g, fahrErreichbar, cfg, jeTeil));
+      const reihen = merke(s.reihen, g.map((b) => `${mitGasse(b)}${b.reihenFest ?? ""}`).join(), () => verbundReihen(g, fahrErreichbar, cfg, jeTeil));
       if (reihen) reihenVon.set(g[0].id, reihen);
       return reihen !== null;
     }, merke(s.paare, alle.map((b) => b.id).join(), () => beruehrendePaare(alle, cfg)));
@@ -769,13 +781,13 @@ function rechnePlaetze(hof: Betriebshof, ctx: HofKontext, speicher: AnalyseSpeic
         // Ein Hallen-Verbund ist erreichbar, wenn er mindestens einen Platz hat; dann alle seine Teile (A3d-5)
         if (merke(s.hallen, v.teile.join(), () => hallenPlaetzeImVerbund(teile(), zugang, kleinsterBus(ctx.busse), cfg) > 0)) for (const id of v.teile) verbunden.add(id);
       } else if (v.typ === "stellflaeche") {
-        // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden über die ganze Gassenbreite
+        // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden auf mindestens 3,5 m
         // erreichbare Tore oder Fahrwege liegen. Plätze an angeschlossenen Gassen sind erreichbar.
-        const fl = merke(s.flaechen, `${v.teile.join()}${reihenVon.get(v.id) ?? ""}`, () => {
+        const fl = merke(s.flaechen, `${teile().map(mitGasse).join()}${reihenVon.get(v.id) ?? ""}`, () => {
           const rechteck = umriss(teile()), e = nachId.get(v.id)!;
           const reihen = reihenVon.get(v.id) ?? reihenRichtung(rechteck, e.aufstellung!);
-          const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM, reihen);
-          const anschlussAn = gassenAnschluss(muster, fahrErreichbar);
+          const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, gasseVon(e, cfg), reihen);
+          const anschlussAn = gassenAnschluss(muster, fahrErreichbar, cfg);
           const angeschlossen = anschlussAn.map((x) => x.length > 0);
           return { id: v.id, rechteck, reihen, muster, angeschlossen, anschlussAn, erreichbar: muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length };
         });
@@ -818,14 +830,14 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext, speicher?: Anal
     if (!BUSANLAGE.includes(v.typ) || v.teile.length < 2) continue;
     if (verbundZufahrt(v.teile.map((id) => nachId.get(id)!), zugang) >= cfg.zufahrtMinM - EPS) for (const id of v.teile) verbunden.add(id);
   }
-  // Gründe für "nicht verschmolzen" (Hinweis im Editor): eigenständig (A3d-17), andere Einstellungen, Form oder Plätze (A3d-9a)
-  const nichtVerschmolzenGrund = new Map<number, "form" | "einstellungen" | "belegt">();
+  // Gründe für "nicht verschmolzen" (Hinweis im Editor): eigenständig (A3d-17), andere Einstellungen oder Gassen (A3d-27), Form oder Plätze (A3d-9a)
+  const nichtVerschmolzenGrund = new Map<number, TrennGrund>();
   for (const id of nichtVerschmolzen) nichtVerschmolzenGrund.set(id, "form");
   for (const a of alle)
     for (const b of alle) {
       if (a.id >= b.id || !beruehrenSich(a, b, cfg) || verbundVon.get(a.id) === verbundVon.get(b.id)) continue;
-      const grund = a.eigenstaendig || b.eigenstaendig ? "belegt" : "einstellungen";
-      for (const x of [a, b]) if (!nichtVerschmolzenGrund.has(x.id) && (grund === "einstellungen" || x.eigenstaendig)) nichtVerschmolzenGrund.set(x.id, grund);
+      const grund = a.eigenstaendig || b.eigenstaendig ? "belegt" : nurAndereGasse(a, b, cfg) ? "gasse" : "einstellungen";
+      for (const x of [a, b]) if (!nichtVerschmolzenGrund.has(x.id) && (grund !== "belegt" || x.eigenstaendig)) nichtVerschmolzenGrund.set(x.id, grund);
     }
   const flaechen = new Map<number, FlaechenInfo>();
   for (const v of verbuende) {

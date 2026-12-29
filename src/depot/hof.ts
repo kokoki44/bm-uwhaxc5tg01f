@@ -45,6 +45,8 @@ export interface Bauteil extends Rechteck {
   platzKurzM?: number;
   platzLangM?: number;
   aufstellung?: Aufstellung;
+  /** Nur bei der Stellplatzfläche: Breite ihrer Fahrgassen (A3d-27). Fehlt bei Flächen aus älteren Spielständen, siehe `gasseVon`. */
+  gasseM?: number;
   /** Nur bei der Stellplatzfläche: Ladestationen auf Plätzen, deren Nordwestecke in diesem Teil liegt, nach Id. Fehlt, wenn es keine gibt. */
   stationen?: Ladestation[];
   /** Nur bei der Halle: Ids ihrer Ladestationen, aufsteigend. Eingestellt wird nur die Anzahl je Verbund. Fehlt, wenn es keine gibt. */
@@ -63,7 +65,12 @@ export interface FlaechenWahl {
   platzKurzM: number;
   platzLangM: number;
   aufstellung: Aufstellung;
+  /** Ohne Angabe gilt die Gassenbreite neuer Flächen, auch wenn eine alte Fläche geändert wird (A3d-27). */
+  gasseM?: number;
 }
+
+/** Breite der Fahrgassen einer gebauten Stellplatzfläche (A3d-27). */
+export const gasseVon = (b: Bauteil, cfg: BetriebshofConfig): number => b.gasseM ?? cfg.stellflaeche.gassenbreiteAltM;
 
 /** Standard bei leerem Fuhrpark (A3d-7): Platzmaß des Standardbusses aus der Konfiguration, Aufstellung senkrecht. */
 export function standardFlaeche(cfg: BetriebshofConfig): FlaechenWahl {
@@ -204,7 +211,8 @@ export function neuerHof(g: Grundstueck): Betriebshof {
   return { version: 2, grundstueck: g, bauteile: [], naechsteId: 1 };
 }
 
-export type BauFehler = "ungueltigeMasse" | "zuKlein" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz" | "ladestation";
+/** "zuKleinGasse": zu klein, und mit der Fläche daneben verschmilzt das Teil nur wegen verschieden breiter Fahrgassen nicht (A3d-27). */
+export type BauFehler = "ungueltigeMasse" | "zuKlein" | "zuKleinGasse" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz" | "ladestation";
 
 /** Prüft, ob ein Bauteil an dieser Stelle gebaut werden darf (ohne Geld). */
 export function pruefeLage(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, ohneId?: number): BauFehler | null {
@@ -242,7 +250,10 @@ export function bauen(hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechte
   if (f) return { ok: false, fehler: f };
   const bauteil: Bauteil = { id: hof.naechsteId, typ, x: r.x, y: r.y, b: r.b, t: r.t };
   if (typ === "ladeplatz") bauteil.ladeleistungKw = ctx.cfg.ladeleistungKw.standard;
-  if (typ === "stellflaeche") Object.assign(bauteil, flaeche ?? standardFlaeche(ctx.cfg));
+  if (typ === "stellflaeche") {
+    Object.assign(bauteil, flaeche ?? standardFlaeche(ctx.cfg));
+    bauteil.gasseM ??= ctx.cfg.stellflaeche.gassenbreiteM;
+  }
   const kostenEur = umbauEur([], [bauteil], ctx.cfg).neuEur;
   if (kasse.kontostandEur < kostenEur) return { ok: false, fehler: "geldFehlt" };
   hof.naechsteId++;
@@ -384,6 +395,16 @@ export function serialisiereHof(h: Betriebshof): string {
   return JSON.stringify(h);
 }
 
+/**
+ * Teil ohne eine unbrauchbare Gassenbreite (A3d-27): Sie verhindert das Laden nicht, die Fläche gilt dann als alte. Schmaler
+ * als die kleinste Zufahrt kann keine Gasse sein.
+ */
+export function ohneUngueltigeGasse(b: Bauteil): Bauteil {
+  if (!("gasseM" in b) || (b.typ === "stellflaeche" && Number.isFinite(b.gasseM) && b.gasseM! >= config.betriebshof.zufahrtMinM)) return b;
+  const { gasseM: _, ...rest } = b;
+  return rest;
+}
+
 export function ladeHof(json: string | unknown): Betriebshof {
   const o = (typeof json === "string" ? JSON.parse(json) : json) as Betriebshof;
   const zahl = (v: unknown) => typeof v === "number" && Number.isFinite(v);
@@ -420,10 +441,11 @@ export function ladeHof(json: string | unknown): Betriebshof {
   return {
     version: 2,
     grundstueck: { standortId: g.standortId, standortName: g.standortName, ursprung: [g.ursprung[0], g.ursprung[1]], flaeche: { ...g.flaeche }, preisEurM2: g.preisEurM2, kaufpreisEur: g.kaufpreisEur },
-    bauteile: o.bauteile.map((b) => ({
+    bauteile: o.bauteile.map(ohneUngueltigeGasse).map((b) => ({
       id: b.id, typ: b.typ, x: b.x, y: b.y, b: b.b, t: b.t,
       ...(b.ladeleistungKw !== undefined && (b.typ !== "halle" || b.hallenStationen?.length) ? { ladeleistungKw: b.ladeleistungKw } : {}),
       ...(b.typ === "stellflaeche" ? { platzKurzM: b.platzKurzM, platzLangM: b.platzLangM, aufstellung: b.aufstellung } : {}),
+      ...(b.gasseM !== undefined ? { gasseM: b.gasseM } : {}),
       ...(b.stationen?.length ? { stationen: b.stationen.map((s) => ({ id: s.id, x: s.x, y: s.y, ladeleistungKw: s.ladeleistungKw })) } : {}),
       ...(b.hallenStationen?.length ? { hallenStationen: [...b.hallenStationen].sort((p, q) => p - q) } : {}),
       ...(b.eigenstaendig ? { eigenstaendig: true } : {}),

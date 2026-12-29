@@ -286,6 +286,7 @@ Nach Kokos freigegebenem Plan vom 29.12.2026, je Schritt ein Commit mit Tests:
    Zusatz zu 4: Ein Bau, Abriss oder Zukauf, durch den eine Fläche zerfällt, ist erlaubt, wenn jeder Bus und jede Ladestation an derselben Stelle einen gleichen Platz behält (A3d-17). Vorher war er gesperrt.
    Zusatz zum Laden: Die Suche nach der nächsten Straße für jeden Standort prüft nur noch die Nähe statt den ganzen Umkreis von 1.500 m. Das Ergebnis ist exakt dasselbe, der Weltaufbau für Norderstedt dauert deutlich kürzer.
 8. Hänger beim Start: Lässt sich der Programmteil für die Welt oder die Simulation nicht laden, zeigt das Ladefenster den Fehler mit "Erneut versuchen" (A3d-33). Nach 30 s ohne Fortschritt erscheint ein Hinweis mit demselben Knopf, das Laden läuft weiter.
+9. Fahrgasse 4 m: Neue Stellplatzflächen haben 4 m breite Fahrgassen und speichern die Breite (A3d-27). Flächen aus älteren Spielständen und offenen Plänen behalten 3,5 m, dort bewegt sich nichts. Verschieden breite Gassen verschmelzen nicht, der Editor nennt den Grund. "Ändern und Fahrgassen auf 4 m umstellen" gleicht eine alte Fläche an, auch bei gleicher Platzgröße, gesperrt, solange ein Bus oder eine Ladestation den Platz verlöre.
 
 ## Merkposten für spätere Etappen
 

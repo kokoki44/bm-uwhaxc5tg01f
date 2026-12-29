@@ -23,7 +23,7 @@ const cfg = config.betriebshof;
 const MINI: BusMass = { laengeM: 5.998, breiteM: 1.993, bauart: "Mini" };
 const SOLO: BusMass = { laengeM: 12.0, breiteM: 2.55, bauart: "Solo" };
 const ctx: HofKontext = { cfg, busse: [MINI, SOLO] };
-const SOLO_PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht" };
+const SOLO_PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht", gasseM: 3.5 };
 const LAENGS: FlaechenWahl = { ...SOLO_PLATZ, aufstellung: "laengs" };
 const cent = (x: number) => Math.round(x * 100) / 100;
 const r = (x: number, y: number, b: number, t: number): Rechteck => ({ x, y, b, t });

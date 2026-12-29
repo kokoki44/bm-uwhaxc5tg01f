@@ -140,10 +140,10 @@ test("Ladestation auf der Fläche: Platz 5 ausrüsten, kaufen, anbauen, sie blei
   await page.getByTestId("zukauf-meter").fill("60");
   await page.getByTestId("zukauf-kaufen").click();
   await baue("fahrweg", [46, 23, 4, 77]);
-  // Fläche 40 × 31 m: zwei Reihen zu 11 Plätzen, Platz 5 in der Nordreihe
+  // Fläche 40 × 32 m (2 × 13,7 + 4 m = 31,4 m): zwei Reihen zu 11 Plätzen, Platz 5 in der Nordreihe
   await page.getByTestId("werkzeug-stellflaeche").check();
   await page.getByTestId("flaeche-aufstellung").selectOption("senkrecht");
-  await baue("stellflaeche", [6, 65, 40, 31]);
+  await baue("stellflaeche", [6, 65, 40, 32]);
   await expect(meldung).toContainText("Stellplatzfläche");
   await kaufePlan(page);
   await flaechen.first().click();

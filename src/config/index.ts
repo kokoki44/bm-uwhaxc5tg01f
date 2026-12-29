@@ -316,8 +316,8 @@ export interface BetriebshofConfig {
   verbundKontaktMinM: number;
   /** Typen, die zu einem Verbund verschmelzen (A3d-2). Stellplatz, Ladeplatz, Tor und Fahrweg verschmelzen nie. */
   verbundTypen: string[];
-  /** Stellplatzfläche: Breite der Fahrgassen (A3d-8) und Bus für die Platzgröße "Standard", Vorgabe bei leerem Fuhrpark: 13,5 m, Höchstlänge zweiachsiger Kraftomnibusse (A3d-7). */
-  stellflaeche: { gassenbreiteM: number; standardBus: { laengeM: number; breiteM: number } };
+  /** Stellplatzfläche: Breite der Fahrgassen neuer Flächen (A3d-8) und der Flächen ohne gespeicherte Breite (`gassenbreiteAltM`, A3d-27), dazu der Bus für die Platzgröße "Standard", Vorgabe bei leerem Fuhrpark: 13,5 m, Höchstlänge zweiachsiger Kraftomnibusse (A3d-7). */
+  stellflaeche: { gassenbreiteM: number; gassenbreiteAltM: number; standardBus: { laengeM: number; breiteM: number } };
   /** Kleinste Seite einer Fahrfläche, auf der ein Bus vorwärts wenden kann (Wendemöglichkeit). */
   wendeflaecheMinM: number;
   hofGeschwindigkeitKmh: number;
@@ -405,7 +405,7 @@ export function validateConfig(c: unknown): Config {
   if (!(b.stellplatzEinrastenM >= 0)) bad("betriebshof.stellplatzEinrastenM");
   if (!(b.verbundKontaktMinM > 0) || !Array.isArray(b.verbundTypen) || b.verbundTypen.some((x) => ["tor", "fahrweg", "stellplatz", "ladeplatz"].includes(x))) bad("betriebshof.verbund");
   const sf = b.stellflaeche;
-  if (!sf || !(sf.gassenbreiteM > 0) || !(sf.standardBus?.laengeM > 0) || !(sf.standardBus?.breiteM > 0)) bad("betriebshof.stellflaeche");
+  if (!sf || !(sf.gassenbreiteM >= b.zufahrtMinM) || !(sf.gassenbreiteAltM >= b.zufahrtMinM) || !(sf.standardBus?.laengeM > 0) || !(sf.standardBus?.breiteM > 0)) bad("betriebshof.stellflaeche");
   for (const typ of ["tor", "fahrweg", "stellplatz", "halle", "werkstatt", "waschanlage", "lager", "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum", "stellflaeche"]) {
     const bt = b.bauteile?.[typ];
     if (!bt || !(bt.kostenEurM2 >= 0) || !/^#[0-9a-f]{6}$/i.test(bt.farbe) || (!bt.nachBus && !(bt.minA > 0 && bt.minB >= bt.minA))) bad(`betriebshof.bauteile.${typ}`);

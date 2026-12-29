@@ -14,8 +14,8 @@ const cfg = config.betriebshof;
 const MINI: BusMass = { laengeM: 5.998, breiteM: 1.993, bauart: "Mini" };
 const SOLO: BusMass = { laengeM: 12.0, breiteM: 2.55, bauart: "Solo" };
 const ctx: HofKontext = { cfg, busse: [MINI, SOLO] };
-const G = cfg.stellflaeche.gassenbreiteM;
-const SOLO_PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht" };
+const G = 3.5;
+const SOLO_PLATZ: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 13.5, aufstellung: "senkrecht", gasseM: 3.5 };
 
 function hof(b = 200, t = 120): Betriebshof {
   return neuerHof({ standortId: 1, standortName: "Test", ursprung: [10, 53.7], flaeche: { x: 0, y: 0, b, t }, preisEurM2: 200, kaufpreisEur: 0 });
