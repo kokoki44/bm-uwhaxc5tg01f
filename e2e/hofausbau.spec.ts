@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import config from "../src/config/config.json" with { type: "json" };
 import { spielMitHofUndBus } from "./hilfen";
 
 // Oberflächentest Etappe 3d: Bauteil-Verbund und Stellplatzfläche im Betriebshof-Editor. Bauen per Eingabefeldern und
@@ -215,6 +216,119 @@ test("Belegte Plätze schützen und wieder lösen: Anbau bleibt getrennt, Reihen
   await page.getByTestId("editor-schliessen").click();
   await page.getByTestId("menu-betriebshof").click();
   await expect(meldung).toHaveText("");
+  expect(fehler).toEqual([]);
+});
+
+test("Vorschau beim Ziehen einer Stellplatzfläche: Plätze, Gassen, Zahl und Kosten laufen mit, ungültige Lage mit Grund", async ({ page }, info) => {
+  test.setTimeout(240000);
+  const fehler: string[] = [];
+  page.on("pageerror", (e) => fehler.push(String(e)));
+  await spielMitHofUndBus(page, "Vorschau Test");
+  await page.getByTestId("menu-betriebshof").click();
+  await page.getByTestId("zukauf-seite").selectOption("s");
+  await page.getByTestId("zukauf-meter").fill("60");
+  await page.getByTestId("zukauf-kaufen").click();
+  await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 100");
+  await page.getByTestId("editor-raster").selectOption("1");
+  const rahmen = page.getByTestId("vorschau"), muster = page.getByTestId("vorschau-muster"), kosten = page.getByTestId("editor-baukosten");
+  const ziehe = async (x: number, y: number) => {
+    const p = await hofPunkt(page, x, y);
+    await page.mouse.move(p.x, p.y, { steps: 4 });
+  };
+  const zeigt = async (plaetze: number, gassen: number) => {
+    await expect(muster.getByTestId("flaeche-platz")).toHaveCount(plaetze);
+    await expect(muster.getByTestId("flaeche-gasse")).toHaveCount(gassen);
+  };
+  const farbe = (name: "nichtVerbunden" | "text") => config.betriebshof.zeichnung.farben[name];
+
+  await page.getByTestId("werkzeug-stellflaeche").check();
+  await page.getByTestId("e-b").fill("33");
+  const bauteile = await page.locator("[data-bauteil]").count();
+  // 40 × 40 m ziehen, nicht loslassen: eine Doppelreihe, 1.600 m² × 120 €
+  await ziehe(6, 45);
+  await page.mouse.down();
+  await ziehe(46, 85);
+  await zeigt(22, 1);
+  await expect(kosten).toContainText("192.000");
+  await expect(kosten).toContainText("Plätze: 22, Fahrgassen: 1.");
+  await expect(page.getByTestId("e-b")).toHaveValue("40");
+  await expect(rahmen).toHaveAttribute("stroke", farbe("text"));
+  await page.screenshot({ path: info.outputPath("vorschau.png") });
+  // Weiterziehen: 40 × 20 m, eine Reihe
+  await ziehe(46, 65);
+  await zeigt(11, 1);
+  await expect(kosten).toContainText("96.000");
+  await expect(kosten).toContainText("Plätze: 11, Fahrgassen: 1.");
+  // Über den Querweg: keine Plätze, roter Rahmen mit Schraffur, Grund als Text
+  await ziehe(46, 18);
+  await zeigt(0, 0);
+  await expect(rahmen).toHaveAttribute("stroke", farbe("nichtVerbunden"));
+  await expect(rahmen).toHaveAttribute("fill", "url(#schraffur)");
+  await expect(kosten).toContainText("⚠ Das Bauteil überlappt ein anderes.");
+  await expect(kosten).not.toContainText("Plätze:");
+  await page.screenshot({ path: info.outputPath("vorschau-ungueltig.png") });
+  // Zurück auf den Anfangspunkt und loslassen baut nichts, die Eingabefelder sind wie vorher
+  await ziehe(6, 45);
+  await page.mouse.up();
+  await expect(rahmen).toHaveCount(0);
+  await expect(muster).toHaveCount(0);
+  await expect(page.locator("[data-bauteil]")).toHaveCount(bauteile);
+  await expect(page.getByTestId("e-b")).toHaveValue("33");
+  await expect(kosten).not.toContainText("⚠");
+  // Neu ziehen, über das Grundstück hinaus und wieder zurück: Loslassen baut genau das Gezeigte
+  await page.mouse.down();
+  await ziehe(46, 101);
+  await expect(kosten).toContainText("⚠ Das Bauteil muss ganz auf dem Grundstück liegen.");
+  await zeigt(0, 0);
+  await ziehe(46, 85);
+  await zeigt(22, 1);
+  await page.mouse.up();
+  await expect(page.getByTestId("editor-meldung")).toContainText("gebaut für 192.000");
+  await expect(rahmen).toHaveCount(0);
+  await expect(muster).toHaveCount(0);
+  await expect(page.getByTestId("flaeche-muster").getByTestId("flaeche-platz")).toHaveCount(22);
+  await expect(page.locator("[data-bauteil]")).toHaveCount(bauteile + 1);
+  await expect(page.getByTestId("e-t")).toHaveValue("40");
+  await expect(kosten).toContainText("Plätze: 22, Fahrgassen: 1.");
+
+  // Zu klein: frei stehend mit Grund, als Anbau an die Fläche nicht (A3d-19)
+  await ziehe(6, 88);
+  await page.mouse.down();
+  await ziehe(46, 90);
+  await expect(kosten).toContainText("⚠ Zu klein. Mindestmaß:");
+  await ziehe(6, 88);
+  await page.mouse.up();
+  await ziehe(6, 85);
+  await page.mouse.down();
+  await ziehe(46, 87);
+  await expect(kosten).toContainText("Plätze: 0, Fahrgassen: 0.");
+  await expect(rahmen).toHaveAttribute("stroke", farbe("text"));
+  await ziehe(6, 85);
+  await page.mouse.up();
+  // Reicht das Geld nicht, steht das schon beim Ziehen da
+  await page.getByTestId("zukauf-meter").fill("30");
+  await page.getByTestId("zukauf-kaufen").click();
+  await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 130");
+  await ziehe(6, 102);
+  await page.mouse.down();
+  await ziehe(46, 122);
+  await expect(kosten).toContainText("⚠ Der Kontostand reicht dafür nicht.");
+  await expect(rahmen).toHaveAttribute("stroke", farbe("nichtVerbunden"));
+  await zeigt(0, 0);
+  await ziehe(6, 102);
+  await page.mouse.up();
+  // Andere Bauteile wie bisher: nur der Rahmen, die Felder ändern sich erst beim Loslassen
+  await page.getByTestId("werkzeug-lager").check();
+  const vorher = await page.getByTestId("e-b").inputValue();
+  await ziehe(20, 90);
+  await page.mouse.down();
+  await ziehe(31, 97);
+  await expect(rahmen).toHaveCount(1);
+  await expect(muster).toHaveCount(0);
+  await expect(page.getByTestId("e-b")).toHaveValue(vorher);
+  await ziehe(20, 90);
+  await page.mouse.up();
+  await expect(page.locator("[data-bauteil]")).toHaveCount(bauteile + 1);
   expect(fehler).toEqual([]);
 });
 
