@@ -4,12 +4,17 @@ import type { LonLat } from "../world/geo";
 import { enthaelt, flaecheM2, kontakt, kurzLang, ueberlappt, type Rechteck, type Seite } from "./rechteck";
 import type { Aufstellung, Reihen } from "./stellflaeche";
 
-/** Alle Bauteile der Bauteiltabelle im Konzept. Alle sind von Anfang an baubar. */
+/** Alle Bauteile, die ein Hof haben kann. */
 export const BAUTEIL_TYPEN = [
   "tor", "fahrweg", "stellplatz", "stellflaeche", "halle", "werkstatt", "waschanlage", "lager",
   "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum",
 ] as const;
 export type BauteilTyp = (typeof BAUTEIL_TYPEN)[number];
+/**
+ * Bauteile der Bauteiltabelle im Konzept, alle von Anfang an baubar: die Werkzeugliste des Editors. Der Ladeplatz fehlt,
+ * seit Plätze Ladestationen haben; schon gebaute und geplante bleiben nutzbar (A3d-26).
+ */
+export const BAUBAR: readonly BauteilTyp[] = BAUTEIL_TYPEN.filter((typ) => typ !== "ladeplatz");
 
 /** Flächen, auf denen Busse fahren. */
 export const BEFAHRBAR: readonly BauteilTyp[] = ["tor", "fahrweg"];

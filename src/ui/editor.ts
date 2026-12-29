@@ -1,7 +1,7 @@
 import { config } from "../config";
 import { analysiereHof, type FlaechenInfo, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
 import {
-  BAUTEIL_TYPEN, BEFAHRBAR, baukostenEur, groessterJeBauart, hatStation, mindestmass, passtBus, pruefeLage, zukaufHoechstM, zukaufKostenEur,
+  BAUBAR, BEFAHRBAR, baukostenEur, groessterJeBauart, hatStation, mindestmass, passtBus, pruefeLage, zukaufHoechstM, zukaufKostenEur,
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext, type StationsOrt,
 } from "../depot/hof";
 import { platzAbEcke, platzMass, platzUmPunkt, type PlatzLage } from "../depot/platz";
@@ -163,7 +163,7 @@ export function oeffneEditor(k: EditorKontext): void {
     return h("label", { class: "option", for: id, title: titel }, r, farbe ? h("span", { class: "farbfeld", style: `background:${farbe}`, "aria-hidden": "true" }) : null, text);
   };
   werkzeuge.append(radio("auswahl", t("editor.auswaehlen")));
-  for (const typ of BAUTEIL_TYPEN) {
+  for (const typ of BAUBAR) {
     const m = mindestmass(typ, k.ctx);
     werkzeuge.append(radio(typ, `${symbol(typ)}: ${bauteilName(typ)}`, cfg.bauteile[typ].farbe, t(typ === "stellplatz" ? "editor.werkzeugHilfeStellplatz" : "editor.werkzeugHilfe", { kosten: euro(cfg.bauteile[typ].kostenEurM2), kurz: zahl(m.kurz), lang: zahl(m.lang) })));
   }
