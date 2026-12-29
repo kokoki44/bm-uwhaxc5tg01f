@@ -509,14 +509,14 @@ export function oeffneEditor(k: EditorKontext): void {
 
   /**
    * Nach jedem Schritt im Plan: neu rechnen und melden. Die Meldung der Aktion steht zuerst, dahinter Schutz und gelöste
-   * Merkmale. `ausFeld`: Ein Eingabefeld der rechten Spalte hat den Schritt ausgelöst.
+   * Merkmale. `ausFeld`: das Zahlenfeld der rechten Spalte, das den Schritt ausgelöst hat.
    */
-  function aenderung(text?: string, folgen?: SchrittFolgen, erstattungGenannt = false, ausFeld = false) {
+  function aenderung(text?: string, folgen?: SchrittFolgen, erstattungGenannt = false, ausFeld?: HTMLInputElement) {
     rechne();
     const texte = [...(text ? [text] : []), ...(folgen ? [...hallenTexte(folgen, erstattungGenannt), ...schutzTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
     if (texte.length) melde(texte.join(" "), true);
     frageVerwerfen(false);
-    if (ausFeld) zeichneNachFeld();
+    if (ausFeld) zeichneNachFeld(ausFeld);
     else zeichne();
     zeichnePlan();
     k.planGeaendert?.();
@@ -529,33 +529,77 @@ export function oeffneEditor(k: EditorKontext): void {
 
   /** Ist die linke Maustaste (oder der Finger) im Editor gedrückt? */
   let gedrueckt = false;
+  /** Wird in der Auswahl gerade eine Zahl getippt, die noch nicht übernommen ist? */
+  let tippt = false;
   /** Steht die rechte Spalte noch auf dem alten Stand? */
   let infoOffen = false;
   /**
-   * Ein Eingabefeld meldet seine Änderung oft erst, während schon der nächste Klick oder Tab läuft. Dessen Ziel in der
-   * rechten Spalte darf dann nicht ersetzt werden: Gerechnet ist sofort, gezeichnet wird sie erst nach dem Klick.
+   * Ein Zahlenfeld meldet seine Änderung oft erst, während schon der nächste Klick oder Tab läuft. Dessen Ziel in der
+   * rechten Spalte darf dann nicht ersetzt werden: Gerechnet ist sofort, gezeichnet wird sie erst nach dem Klick. Ein
+   * Feld mit einer halb getippten Zahl bleibt ebenfalls stehen, bis sie übernommen oder das Feld verlassen ist.
    */
   function zeichneInfoDanach() {
     infoOffen = true;
-    if (!gedrueckt) setTimeout(() => infoOffen && !gedrueckt && zeichneInfo());
+    if (!gedrueckt && !tippt) setTimeout(() => infoOffen && !gedrueckt && !tippt && zeichneInfoMitEingaben());
   }
   function losgelassenDanach() {
     gedrueckt = false;
     if (infoOffen) zeichneInfoDanach();
   }
-  const zeichneNachFeld = () => (zeichneHof(), zeichneInfoDanach());
+  const zeichneNachFeld = (feld: HTMLInputElement) => (erledigt.set(feld.id, feld.value), zeichneHof(), zeichneInfoDanach());
+  auswahl.addEventListener("input", (e) => (tippt ||= e.target instanceof HTMLInputElement));
+  auswahl.addEventListener("change", () => fertigGetippt());
+  // Wechselt nur das Fenster, behält das Feld seinen Platz und wird danach weiter ausgefüllt
+  auswahl.addEventListener("focusout", (e) => e.target !== document.activeElement && fertigGetippt());
+  function fertigGetippt() {
+    if (!tippt) return;
+    tippt = false;
+    if (infoOffen) zeichneInfoDanach();
+  }
 
   /** Zeichnet die rechte Spalte neu. Ein Element mit dem Fokus gibt ihn an sein neues Gegenstück weiter. */
-  function zeichneInfo() {
-    infoOffen = false;
+  function zeichneInfo(danach?: () => void) {
+    infoOffen = tippt = false;
     const fokus = document.activeElement, id = rechts.contains(fokus) ? fokus!.getAttribute("data-testid") : null;
     fuelleInfo();
+    danach?.();
     if (id && !fokus!.isConnected) fokussiere(id);
   }
   function fokussiere(testid: string) {
     const ziel = rechts.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
     ziel?.focus({ preventScroll: true });
     if (ziel instanceof HTMLInputElement) ziel.select();
+  }
+
+  type Feld = HTMLInputElement | HTMLSelectElement;
+  const auswahlFelder = () => [...auswahl.querySelectorAll<Feld>("input, select")];
+  const rueckfrageKnopf = () => auswahl.querySelector<HTMLElement>("[data-testid=auswahl-flaeche-aendern-ja]");
+  /** Gewählte Platzgröße und Aufstellung mit ihren Maßen: Dafür gilt eine offene Rückfrage. */
+  const neueWahlText = () => auswahlFelder().map((x) => (x instanceof HTMLSelectElement && x.id !== "e-platz" ? x.selectedOptions[0]?.text : "")).join();
+  /** Je Feld der Auswahl der Wert, der gezeichnet oder schon verarbeitet ist. Was davon abweicht, ist seitdem eingegeben. */
+  let erledigt = new Map<string, string>();
+  /** Bauteil und Platz, für die die Auswahl gezeichnet ist. */
+  let gezeichnetFuer: { teil: number | null; platz: string | null } = { teil: null, platz: null };
+
+  /**
+   * Zeichnet die rechte Spalte neu, ohne dass der Spieler etwas an ihr geändert hätte: Was er seitdem eingegeben hat,
+   * bleibt stehen, auch eine offene Rückfrage. Gehört es zu einem anderen Bauteil oder Platz, entfällt es.
+   */
+  function zeichneInfoMitEingaben() {
+    const vorher = gezeichnetFuer, felder = auswahlFelder(), frage = rueckfrageKnopf();
+    const neu = felder.filter((x) => x.value !== erledigt.get(x.id)), wahl = frage && !frage.hidden ? neueWahlText() : null;
+    zeichneInfo(() => {
+      if (gezeichnetFuer.teil !== vorher.teil) return;
+      const jetzt = auswahlFelder();
+      for (const alt of neu) {
+        const x = jetzt.find((y) => y.id === alt.id);
+        // Die Leistung gehört zum einzelnen Platz, alles andere zum Bauteil
+        if (!x || (x.id === "e-kw" && gezeichnetFuer.platz !== vorher.platz)) continue;
+        if (x instanceof HTMLInputElement || [...x.options].some((o) => o.value === alt.value)) x.value = alt.value;
+      }
+      const knopf = rueckfrageKnopf();
+      if (knopf && wahl !== null && neueWahlText() === wahl) knopf.hidden = false;
+    });
   }
 
   function fuelleInfo() {
@@ -683,7 +727,7 @@ export function oeffneEditor(k: EditorKontext): void {
   function leistungsFeld(ort: StationsOrt, wert: number): Node {
     const kw = h("input", { id: "e-kw", type: "number", min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max, step: 1, value: wert, "data-testid": "auswahl-ladeleistung" });
     kw.addEventListener("change", () => {
-      if (planSetzeLadeleistung(plan, planKontext, ort, Number(kw.value))) aenderung(undefined, undefined, false, true);
+      if (planSetzeLadeleistung(plan, planKontext, ort, Number(kw.value))) aenderung(undefined, undefined, false, kw);
       else melde(t("editor.ladeleistungFehler", { min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max }));
     });
     return h("div", { class: "zweispaltig" }, h("label", { for: "e-kw", text: t("editor.ladeleistung") }), kw);
@@ -725,7 +769,7 @@ export function oeffneEditor(k: EditorKontext): void {
         return;
       }
       const werte = { name, n: e.anzahl, kosten: euro(e.kostenEur), erstattung: euro(e.erstattungEur) };
-      aenderung(e.kostenEur > 0 ? t("station.halleMehr", werte) : e.erstattungEur > 0 ? t("station.halleWeniger", werte) : t("station.halleOhneKosten", werte), undefined, false, true);
+      aenderung(e.kostenEur > 0 ? t("station.halleMehr", werte) : e.erstattungEur > 0 ? t("station.halleWeniger", werte) : t("station.halleOhneKosten", werte), undefined, false, feld);
     });
     const erreichbar = analyse.verbunden.has(b.id);
     return [
@@ -781,6 +825,8 @@ export function oeffneEditor(k: EditorKontext): void {
     const teile = auswahlTeile();
     auswahlHtml = htmlVon(teile);
     auswahl.replaceChildren(...teile);
+    erledigt = new Map(auswahlFelder().map((x) => [x.id, x.value]));
+    gezeichnetFuer = { teil: ausgewaehlt, platz: ausgewaehlterPlatz };
   }
   const htmlVon = (teile: Node[]) => teile.map((x) => (x as Element).outerHTML).join("");
 
@@ -843,7 +889,8 @@ export function oeffneEditor(k: EditorKontext): void {
     const wahl = h("select", { id: "e-platz", "data-testid": "auswahl-platz" },
       h("option", { value: "", text: t("editor.flaeche.platzWaehlen") }),
       ...fl.muster.plaetze.filter((pl) => waehlbar(fl, pl)).map((pl) => h("option", { value: `${verbundId}:${pl.nr}`, selected: ausgewaehlterPlatz === `${verbundId}:${pl.nr}`, text: mitStation(t("editor.flaeche.platz", { nr: pl.nr }), stationAmPlatz(fl, pl)) })));
-    wahl.addEventListener("change", () => ((ausgewaehlterPlatz = wahl.value || null), zeichneNachFeld()));
+    // Eine Liste meldet die Wahl sofort, nicht erst beim nächsten Klick: Auch der Rest zeigt gleich den neuen Platz
+    wahl.addEventListener("change", () => ((ausgewaehlterPlatz = wahl.value || null), erledigt.set(wahl.id, wahl.value), zeichneHof(), zeichneInfoMitEingaben()));
     out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-platz", text: t("editor.flaeche.platzLabel") }), wahl));
     const pw = ausgewaehlterPlatz ? wege.flaechenPlaetze.get(ausgewaehlterPlatz) : undefined;
     if (pw) out.push(h("p", { "data-testid": "auswahl-platz-weg", class: "fett", text: t("editor.flaeche.platzWeg", { nr: ausgewaehlterPlatz!.split(":")[1], m: zahl(pw.laengeM), s: zahl(pw.fahrzeitS), kmh: cfg.hofGeschwindigkeitKmh }) }));
@@ -991,12 +1038,8 @@ export function oeffneEditor(k: EditorKontext): void {
     if (!ausFeldern && !(z && (start || werkzeug === "stellplatz"))) zeigeBaukosten();
     else if (!ausFeldern) zeigerBewegt(z!);
     if (infoOffen || htmlVon(auswahlTeile()) === auswahlHtml) return;
-    const felder = [...auswahl.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].map((x) => [x.id, x.value] as const);
-    zeichneInfo();
-    for (const [id, wert] of felder) {
-      const x = auswahl.querySelector<HTMLInputElement | HTMLSelectElement>(`#${id}`);
-      if (x && x.value !== wert && (x instanceof HTMLInputElement || [...x.options].some((o) => o.value === wert))) x.value = wert;
-    }
+    if (gedrueckt || tippt) zeichneInfoDanach();
+    else zeichneInfoMitEingaben();
   }
 
   function zeichneHof() {

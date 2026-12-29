@@ -25,6 +25,7 @@ import { ladeSpielstand, SpielstandFehler, spielstandDaten, spielstandInfo, type
 import { linieVonBus } from "./linien/linien";
 import { bereinigeAnschluesse } from "./linien/speichern";
 import { LocalProj } from "./world/geo";
+import { Autosave } from "./storage/autosave";
 import type { SaveRecord, SaveStore } from "./storage/types";
 import { oeffneHaltestelle, oeffneLinien } from "./ui/linien";
 import { oeffneDienste } from "./ui/dienste";
@@ -305,15 +306,12 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
   void berechne();
 
   // Automatisch speichern (minimaler Autosave bis Etappe 4b, ohne eigene Oberfläche): in festen Abständen und beim Verlassen
-  let letzterSpeicherstand = "";
+  const autosave = store && new Autosave(store, config.storage.autosaveSlot);
   const speichern = async (): Promise<boolean> => {
-    if (!store) return false;
+    if (!store || !autosave) return false;
     const daten = spielstandDaten(sp);
-    const text = JSON.stringify(daten);
-    if (text === letzterSpeicherstand) return true;
     try {
-      await store.save(config.storage.autosaveSlot, daten);
-      letzterSpeicherstand = text;
+      if (!(await autosave.speichere(daten))) return true;
       const d = new Date();
       zeilen.speicher = t("status.gespeichert", { art: t(store.kind === "sqlite" ? "status.speicher.desktop" : "status.speicher.browser"), zeit: d.toLocaleTimeString("de-DE") });
     } catch (e) {

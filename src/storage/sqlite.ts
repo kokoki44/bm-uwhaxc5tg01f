@@ -15,6 +15,7 @@ interface Row {
 
 export class SqliteStore implements SaveStore {
   readonly kind = "sqlite" as const;
+  private geschrieben: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly sql: SqlExecutor,
@@ -27,12 +28,16 @@ export class SqliteStore implements SaveStore {
     );
   }
 
-  async save(slot: string, payload: unknown): Promise<void> {
-    await this.sql.execute(
-      "INSERT INTO spielstaende (slot, version, saved_at, payload) VALUES (?, ?, ?, ?) " +
-        "ON CONFLICT(slot) DO UPDATE SET version = excluded.version, saved_at = excluded.saved_at, payload = excluded.payload",
-      [slot, this.version, new Date().toISOString(), JSON.stringify(payload)],
-    );
+  /** Einer nach dem anderen: Das Plugin führt gleichzeitige Aufträge in beliebiger Reihenfolge aus, ein älterer Stand könnte den neueren überschreiben. */
+  save(slot: string, payload: unknown): Promise<void> {
+    const werte = [slot, this.version, new Date().toISOString(), JSON.stringify(payload)];
+    const schreibe = () =>
+      this.sql.execute(
+        "INSERT INTO spielstaende (slot, version, saved_at, payload) VALUES (?, ?, ?, ?) " +
+          "ON CONFLICT(slot) DO UPDATE SET version = excluded.version, saved_at = excluded.saved_at, payload = excluded.payload",
+        werte,
+      );
+    return (this.geschrieben = this.geschrieben.then(schreibe, schreibe));
   }
 
   async load(slot: string): Promise<SaveRecord | null> {

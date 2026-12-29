@@ -27,6 +27,9 @@ export class IndexedDbStore implements SaveStore {
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction(this.storeName, mode);
       const req = fn(tx.objectStore(this.storeName));
+      // Sonst schließt der Browser erst ab, wenn die Seite das Ergebnis des Auftrags bekommen hat. Wird sie vorher
+      // verlassen oder neu geladen, bricht er ab, und der Stand ist verloren.
+      if (mode === "readwrite") tx.commit?.();
       tx.oncomplete = () => resolve(req.result);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
