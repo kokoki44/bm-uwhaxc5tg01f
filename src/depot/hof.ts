@@ -291,7 +291,7 @@ export function abreissen(hof: Betriebshof, kasse: Kasse, id: number, cfg: Betri
   return erstattung;
 }
 
-const leistungOk = (kw: unknown, grenzen: { min: number; max: number }): kw is number => typeof kw === "number" && kw >= grenzen.min && kw <= grenzen.max;
+export const leistungOk = (kw: unknown, grenzen: { min: number; max: number }): kw is number => typeof kw === "number" && kw >= grenzen.min && kw <= grenzen.max;
 
 /** Platz für eine Ladestation: ein einzelner Stellplatz (Bauteil-Id) oder ein Platz einer Stellplatzfläche (seine Nordwestecke). */
 export type StationsOrt = number | { x: number; y: number };

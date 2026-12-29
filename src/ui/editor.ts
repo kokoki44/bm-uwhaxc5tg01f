@@ -11,8 +11,8 @@ import type { Verbund } from "../depot/verbund";
 import { berechneWege, type HofWege } from "../depot/wege";
 import { aendereFlaeche, hallenplatzJeBus, loeseMerkmale, ohneStationen, planeFlaechenAenderung, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
 import {
-  abrissErstattungEur, ausgebauteStationen, ausgebautInHalle, geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planBaueLadestation, planBaueLadestationAus, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeHallenStationen, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
-  type HofPlan, type KaufPruefung, type PlanKontext, type SchrittFolgen,
+  abrissErstattungEur, ausgebauteStationen, ausgebautInHalle, geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planBaueLadestation, planBaueLadestationAus, planBaueLadestationen, pruefeLadestationen, stationsPlaetze, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeHallenStationen, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
+  type HofPlan, type KaufPruefung, type PlanKontext, type SchrittFolgen, type StationsPlatz,
 } from "../fleet/plan";
 import { musterOhneWeg, reihenRichtung, reihenTiefe, stellflaechenMuster, tiefenOhneWeg, ungenutztM2, type Aufstellung, type FlaechenMuster, type FlaechenPlatz, type Reihen } from "../depot/stellflaeche";
 import { zieheOhneWeg, type GezogeneFlaeche } from "../depot/ziehen";
@@ -134,6 +134,10 @@ export function oeffneEditor(k: EditorKontext): void {
   let ausgewaehlt: number | null = null;
   /** Gewählter Platz einer Stellplatzfläche, "Verbund-Id:Nummer" (Klick oder Auswahlliste zeigt Weg und Zeit). */
   let ausgewaehlterPlatz: string | null = null;
+  /** Alle Plätze für Ladestationen im geplanten Hof, und davon die Mehrfachauswahl (A3d-30), beide nach `platzSchluessel`. */
+  let plaetze: Map<string, StationsPlatz>;
+  let mehrere: ReadonlySet<string> = new Set();
+  const platzSchluessel = (ort: StationsOrt, r: Rechteck) => [typeof ort === "number" ? "stellplatz" : "flaeche", ...[r.x, r.y, r.b, r.t].map((v) => Math.round(v * 1000))].join();
   let analyse: HofAnalyse;
   let wege: HofWege;
   /** Busse, wie sie nach dem Kauf stünden. */
@@ -150,6 +154,7 @@ export function oeffneEditor(k: EditorKontext): void {
     unterschied = planUnterschied(plan, gebaut);
     gekaufteStationen = new Set(gebaut.bauteile.flatMap((b) => b.stationen ?? []).map((s) => s.id));
     ausgebaut = ausgebauteStationen(plan, gebaut, analyse);
+    plaetze = new Map(stationsPlaetze(hof, analyse).map((p) => [platzSchluessel(p.ort, p.r), p]));
   };
   rechne();
 
@@ -265,9 +270,19 @@ export function oeffneEditor(k: EditorKontext): void {
   const pruefung = h("div", { "data-testid": "editor-pruefung", "aria-live": "polite" });
   const summen = h("div", { "data-testid": "editor-summen" });
   const auswahl = h("div", { "data-testid": "editor-auswahl" });
+  // Mehrfachauswahl (A3d-30): Die Elemente bleiben stehen, damit Eingabe und Fokus beim Neuzeichnen erhalten bleiben
+  const mehrfachAnzahl = h("p", { class: "fett", role: "status", "aria-live": "polite", "data-testid": "mehrfach-anzahl" });
+  const mehrfachFolge = h("ul", { id: "e-mehrfach-folge", "data-testid": "mehrfach-folge" });
+  const mehrfachKw = h("input", { id: "e-mehrfach-kw", type: "number", min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max, step: 1, value: cfg.ladeleistungKw.standard, "data-testid": "mehrfach-leistung" });
+  const mehrfachEin = h("button", { type: "button", class: "primaer", "data-testid": "mehrfach-einbauen", "aria-describedby": "e-mehrfach-folge" });
+  mehrfachEin.addEventListener("click", () => baueMehrere());
+  const mehrfachAuf = h("button", { type: "button", "data-testid": "mehrfach-aufheben", text: t("mehrfach.aufheben") });
+  mehrfachAuf.addEventListener("click", () => waehleMehrere([]));
+  const mehrfach = h("section", { class: "mehrfach", "aria-label": t("mehrfach.titel"), "data-testid": "mehrfach", hidden: true },
+    h("h3", { text: t("mehrfach.titel") }), mehrfachAnzahl, mehrfachFolge, h("div", { class: "zweispaltig" }, h("label", { for: "e-mehrfach-kw", text: t("mehrfach.leistung") }), mehrfachKw), mehrfachEin, mehrfachAuf);
   const liste = h("div", { class: "rollen kurz", "data-testid": "editor-liste" });
   const abrissListe = h("div", { "data-testid": "plan-abriss" });
-  const rechts = h("aside", { class: "editor-rechts" }, pruefung, auswahl, summen, h("h3", { text: t("editor.bauteile") }), abrissListe, liste);
+  const rechts = h("aside", { class: "editor-rechts" }, pruefung, mehrfach, auswahl, summen, h("h3", { text: t("editor.bauteile") }), abrissListe, liste);
 
   // Leiste unten: Kosten des Plans und Kauf. Die Elemente bleiben stehen, damit der Fokus beim Neuzeichnen nicht verloren geht
   const planWert = (id: string, name: string) => {
@@ -350,7 +365,7 @@ export function oeffneEditor(k: EditorKontext): void {
     if (!hof.bauteile.some((b) => b.id === ausgewaehlt)) ausgewaehlt = null;
     if (ausgewaehlterPlatz && !wege.flaechenPlaetze.has(ausgewaehlterPlatz)) ausgewaehlterPlatz = null;
     frageVerwerfen(false);
-    melde(text, true);
+    melde([text, ...pruefeMehrere()].join(" "), true);
     zeichne();
     zeichnePlan();
     k.planGeaendert?.();
@@ -451,6 +466,7 @@ export function oeffneEditor(k: EditorKontext): void {
       if (ex.value === "") ex.value = String(hof.grundstueck.flaeche.x);
       if (ey.value === "") ey.value = String(hof.grundstueck.flaeche.y);
     }
+    waehleMehrere([]);
     // Eine angeklickte Zelle bleibt beim Wechsel des Werkzeugs die Stelle
     zeigeStelle();
   }
@@ -547,7 +563,7 @@ export function oeffneEditor(k: EditorKontext): void {
    * Auswahl, Plan oder Fuhrpark ändern oder eine andere Meldung kommt. So lange zeigt die Draufsicht, was gebaut würde.
    */
   let bauFrage: { wunsch: Bauwunsch; auswahl: string; ausFeldern: boolean; fokus: HTMLElement } | null = null;
-  const auswahlStand = () => `${ausgewaehlt}/${ausgewaehlterPlatz}`;
+  const auswahlStand = () => [ausgewaehlt, ausgewaehlterPlatz, ...mehrere].join("/");
   function frageBau(wunsch: Bauwunsch, text: string) {
     melde(text);
     // Immer nur eine offene Rückfrage
@@ -600,7 +616,7 @@ export function oeffneEditor(k: EditorKontext): void {
   function aenderung(text?: string, folgen?: SchrittFolgen, erstattungGenannt = false, ausFeld?: HTMLInputElement) {
     verwerfeBauFrage();
     rechne();
-    const texte = [...(text ? [text] : []), ...(folgen ? [...hallenTexte(folgen, erstattungGenannt), ...schutzTexte(folgen), ...zuordnungTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
+    const texte = [...(text ? [text] : []), ...(folgen ? [...hallenTexte(folgen, erstattungGenannt), ...schutzTexte(folgen), ...zuordnungTexte(folgen), ...geloestTexte(folgen.geloest)] : []), ...pruefeMehrere()];
     if (texte.length) melde(texte.join(" "), true);
     frageVerwerfen(false);
     if (ausFeld) zeichneNachFeld(ausFeld);
@@ -847,6 +863,72 @@ export function oeffneEditor(k: EditorKontext): void {
     return [ein];
   }
 
+  /** Setzt die Mehrfachauswahl (A3d-30). Eingaben in der rechten Spalte bleiben stehen. */
+  function waehleMehrere(neu: Iterable<string>) {
+    const vorher = mehrere;
+    mehrere = new Set(neu);
+    if (!vorher.size && !mehrere.size) return;
+    if (!mehrere.size && mehrfach.contains(document.activeElement)) ansicht.focus({ preventScroll: true });
+    zeichneHof();
+    zeichneInfoMitEingaben();
+  }
+  /** Umschalt mit Klick oder Ziehen: Die Mehrfachauswahl beginnt mit dem Platz, der gerade einzeln ausgewählt ist. */
+  function bisherige(): ReadonlySet<string> {
+    const nr = Number(ausgewaehlterPlatz?.split(":")[1]), fl = analyse.flaechen.get(Number(ausgewaehlterPlatz?.split(":")[0])), pl = fl?.muster.plaetze[nr - 1];
+    const b = hof.bauteile.find((x) => x.id === ausgewaehlt && x.typ === "stellplatz");
+    ausgewaehlt = ausgewaehlterPlatz = null;
+    return mehrere.size ? mehrere : new Set(pl ? [platzSchluessel(pl, pl)] : b ? [platzSchluessel(b.id, b)] : []);
+  }
+  /** Fällt durch einen Schritt einer der Plätze weg, verfällt die ganze Auswahl. */
+  function pruefeMehrere(): string[] {
+    if ([...mehrere].every((s) => plaetze.has(s))) return [];
+    mehrere = new Set();
+    return [t("mehrfach.verfallen")];
+  }
+  const orteDerAuswahl = () => [...mehrere].map((s) => plaetze.get(s)!.ort);
+  function zeichneMehrere() {
+    mehrfach.hidden = !mehrere.size;
+    if (!mehrere.size) return;
+    const f = pruefeLadestationen(plan, planKontext, orteDerAuswahl())!, n = f.neu.length, z = f.zurueck.length, kosten = euro(f.kostenEur);
+    const anzahl = mehrere.size === 1 ? t("mehrfach.anzahlEins") : t("mehrfach.anzahl", { n: mehrere.size });
+    if (mehrfachAnzahl.textContent !== anzahl) mehrfachAnzahl.textContent = anzahl;
+    mehrfachFolge.replaceChildren(...[
+      t("mehrfach.neu", { n }), ...(z ? [t("mehrfach.zurueck", { n: z })] : []),
+      ...(f.vorhanden ? [t("mehrfach.vorhanden", { n: f.vorhanden })] : []), ...(f.nichtErreichbar ? [t("mehrfach.nichtErreichbar", { n: f.nichtErreichbar })] : []),
+      t("mehrfach.kosten", { kosten }),
+    ].map((text) => h("li", { text })));
+    mehrfachEin.disabled = !n && !z;
+    mehrfachEin.textContent = n ? t(n === 1 ? "mehrfach.einbauenEine" : "mehrfach.einbauen", { n, kosten }) : z ? t(z === 1 ? "mehrfach.behaltenEine" : "mehrfach.behalten", { n: z }) : t("mehrfach.nichts");
+    for (const s of mehrere) svg.append(mehrfachMarke(plaetze.get(s)!.r));
+  }
+  /** Kennzeichen eines Platzes der Mehrfachauswahl: dicker Rand und ein Haken, damit es nicht nur an der Farbe liegt. */
+  function mehrfachMarke(p: Rechteck): SVGElement {
+    const g = NS("g", { "data-testid": "mehrfach-marke", "pointer-events": "none" });
+    const r = Math.min(p.b, p.t) * 0.3, x = p.x + (p.t >= p.b ? p.b / 2 : p.b * 0.28), y = p.y + (p.t >= p.b ? p.t * 0.28 : p.t / 2);
+    g.append(
+      NS("rect", { x: p.x, y: p.y, width: p.b, height: p.t, fill: Z.auswahl, "fill-opacity": 0.2, stroke: Z.auswahl, "stroke-width": 4, "vector-effect": "non-scaling-stroke" }),
+      NS("circle", { cx: x, cy: y, r, fill: Z.auswahl, stroke: Z.text, "stroke-width": 1, "vector-effect": "non-scaling-stroke" }),
+      NS("polyline", { points: [[-0.5, 0], [-0.1, 0.45], [0.55, -0.4]].map(([a, b]) => [x + a * r, y + b * r].join()).join(" "), fill: "none", stroke: Z.text, "stroke-width": 2.5, "vector-effect": "non-scaling-stroke" }),
+    );
+    return g;
+  }
+  function baueMehrere() {
+    const kw = Number(mehrfachKw.value), e = planBaueLadestationen(plan, planKontext, orteDerAuswahl(), kw);
+    if (!e.ok) return e.fehler === "leistung" ? melde(t("editor.ladeleistungFehler", { min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max })) : undefined;
+    const n = e.neu.length, z = e.zurueck.length;
+    aenderung([
+      ...(n ? [t(n === 1 ? "mehrfach.geplantEine" : "mehrfach.geplant", { n, kw: zahl(kw), kosten: euro(e.kostenEur) })] : []),
+      ...(z ? [t(z === 1 ? "mehrfach.bleibtEine" : "mehrfach.bleiben", { n: z })] : []),
+    ].join(" "));
+    behalteFokus(mehrfachEin);
+  }
+  /** Ohne Maus: den gewählten Platz zur Mehrfachauswahl nehmen oder wieder heraus. */
+  function dazuKnopf(schluessel: string): Node {
+    const drin = mehrere.has(schluessel), knopf = h("button", { type: "button", "data-testid": "mehrfach-dazu", text: t(drin ? "mehrfach.weg" : "mehrfach.dazu") });
+    knopf.addEventListener("click", () => waehleMehrere(drin ? [...mehrere].filter((s) => s !== schluessel) : [...mehrere, schluessel]));
+    return knopf;
+  }
+
   /** Ladestationen der ausgewählten Halle (A3d-25): Anzahl für den ganzen Verbund, darunter die Leistung, wenn es welche gibt. */
   function hallenAuswahl(b: Bauteil, v: Verbund): Node[] {
     const s = analyse.hallenStationen.get(v.id), hoechstens = hoechstensStationen(analyse, v), name = bezeichnung(b);
@@ -922,7 +1004,7 @@ export function oeffneEditor(k: EditorKontext): void {
 
   function auswahlTeile(): Node[] {
     const b = hof.bauteile.find((x) => x.id === ausgewaehlt);
-    if (!b) return [h("p", { class: "hilfe", text: t("editor.nichtsAusgewaehlt") })];
+    if (!b) return mehrere.size ? [] : [h("p", { class: "hilfe", text: t("editor.nichtsAusgewaehlt") })];
     const w = wege.je.get(b.id), neu = unterschied.neu.includes(b);
     const zeilen: (Node | null)[] = [
       h("h3", { text: bezeichnung(b) }),
@@ -948,7 +1030,7 @@ export function oeffneEditor(k: EditorKontext): void {
     }
     if (b.typ === "ladeplatz") zeilen.push(leistungsFeld(b.id, b.ladeleistungKw ?? cfg.ladeleistungKw.standard));
     if (b.typ === "halle" && v) zeilen.push(...hallenAuswahl(b, v));
-    if (b.typ === "stellplatz") zeilen.push(...stationsAuswahl(b.id, bezeichnung(b), stationImPlan(b)));
+    if (b.typ === "stellplatz") zeilen.push(...stationsAuswahl(b.id, bezeichnung(b), stationImPlan(b)), dazuKnopf(platzSchluessel(b.id, b)));
     const erstattung = abrissErstattungEur(plan, planKontext, b.id, analyse);
     const abriss = h("button", { type: "button", "data-testid": "auswahl-abreissen", text: neu && !erstattung ? t("plan.entfernen") : t("editor.abreissen", { erstattung: euro(erstattung) }) });
     abriss.addEventListener("click", () => {
@@ -991,8 +1073,11 @@ export function oeffneEditor(k: EditorKontext): void {
     const [flaeche, nr] = (ausgewaehlterPlatz ?? "").split(":").map(Number), pl = flaeche === verbundId ? fl.muster.plaetze[nr - 1] : undefined;
     if (pl) {
       if (!platzErreichbar(fl, pl)) out.push(h("p", { class: "warnung", text: t("station.nichtErreichbar", { nr }) }));
-      out.push(...stationsAuswahl({ x: pl.x, y: pl.y }, t("platz.flaeche", { flaeche: verbundId, nr }), stationAmPlatz(fl, pl)));
+      out.push(...stationsAuswahl({ x: pl.x, y: pl.y }, t("platz.flaeche", { flaeche: verbundId, nr }), stationAmPlatz(fl, pl)), dazuKnopf(platzSchluessel(pl, pl)));
     }
+    const alle = h("button", { type: "button", "data-testid": "mehrfach-flaeche", text: t("mehrfach.flaeche") });
+    alle.addEventListener("click", () => waehleMehrere([...mehrere, ...fl.muster.plaetze.map((x) => platzSchluessel(x, x))]));
+    out.push(alle);
     // Platzgröße oder Aufstellung ändern: gesperrt, wenn ein Bus seinen Platz verlöre, kein Platz bliebe oder ein zu kleines Teil allein stünde; bei weniger
     // Plätzen erst nach einer Bestätigung (A3d-13). Die aktuelle Größe ist vorausgewählt (A3d-7).
     const groessen = platzGroessen();
@@ -1264,6 +1349,8 @@ export function oeffneEditor(k: EditorKontext): void {
       const [sx, sy] = w.punkte[0];
       svg.append(NS("circle", { cx: sx, cy: sy, r: 0.6, fill: Z.weg }));
     }
+    zeichneMehrere();
+    if (wahlRahmen?.bewegt) svg.append(rahmenRand);
     vorschau = null;
     if (ausFeldern) zeigeStelle();
   }
@@ -1394,8 +1481,54 @@ export function oeffneEditor(k: EditorKontext): void {
     zieht = null;
     ansicht.classList.remove("verschiebt");
   };
+  /** Umschalt mit der linken Maustaste bei "Auswählen": bis zur Toleranz ein Klick auf einen Platz, danach ein Rahmen (A3d-30). */
+  let wahlRahmen: { von: [number, number]; vonZeiger: Zeigerort; bewegt: boolean } | null = null;
+  const rahmenRand = NS("rect", { fill: Z.auswahl, "fill-opacity": 0.15, stroke: Z.text, "stroke-width": 1.5, "stroke-dasharray": "6 3", "vector-effect": "non-scaling-stroke", "pointer-events": "none", "data-testid": "mehrfach-rahmen" });
+  const beendeRahmen = () => {
+    wahlRahmen = null;
+    rahmenRand.remove();
+  };
+  function rahmenBis(e: Zeigerort): Rechteck {
+    const [x, y] = hofPunkt(e), [vx, vy] = wahlRahmen!.von;
+    return { x: Math.min(x, vx), y: Math.min(y, vy), b: Math.abs(x - vx), t: Math.abs(y - vy) };
+  }
+  function zeigeRahmen(e: Zeigerort) {
+    const { vonZeiger: v } = wahlRahmen!;
+    if (!wahlRahmen!.bewegt && Math.hypot(e.clientX - v.clientX, e.clientY - v.clientY) <= cfg.zeichnung.zoom.klickToleranzPx) return;
+    if (!wahlRahmen!.bewegt) svg.append(rahmenRand);
+    wahlRahmen!.bewegt = true;
+    const r = rahmenBis(e);
+    for (const [a, w] of [["x", r.x], ["y", r.y], ["width", r.b], ["height", r.t]] as const) rahmenRand.setAttribute(a, String(w));
+  }
+  function waehleImRahmen(e: Zeigerort) {
+    zeigeRahmen(e);
+    const { von: [x, y], bewegt } = wahlRahmen!, r = rahmenBis(e);
+    beendeRahmen();
+    const drin = [...plaetze].filter(([, { r: p }]) => {
+      if (!bewegt) return x >= p.x && x <= p.x + p.b && y >= p.y && y <= p.y + p.t;
+      const mx = p.x + p.b / 2, my = p.y + p.t / 2;
+      return mx >= r.x && mx <= r.x + r.b && my >= r.y && my <= r.y + r.t;
+    }).map(([s]) => s);
+    if (!drin.length) return bewegt ? melde(t("mehrfach.rahmenLeer")) : undefined;
+    // Ein Klick auf die Grenze zweier Plätze meint nur einen
+    const neu = bewegt ? drin : drin.slice(0, 1), nimmWeg = !bewegt && mehrere.has(neu[0]);
+    waehleMehrere(nimmWeg ? [...mehrere].filter((s) => s !== neu[0]) : [...bisherige(), ...neu]);
+  }
+  el.addEventListener("keydown", (e) => {
+    // In einer Auswahlliste schließt Esc nur die Liste
+    if (e.key !== "Escape" || e.target instanceof HTMLSelectElement || !(wahlRahmen || mehrere.size)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Beim Ziehen bricht Esc nur den Rahmen ab
+    if (wahlRahmen) beendeRahmen();
+    else waehleMehrere([]);
+  });
   svg.addEventListener("pointerdown", (e) => {
     const nurSchieben = e.button !== 0 || e.ctrlKey;
+    if (!nurSchieben && e.shiftKey && werkzeug === "auswahl") {
+      wahlRahmen = { von: hofPunkt(e), vonZeiger: { clientX: e.clientX, clientY: e.clientY }, bewegt: false };
+      return svg.setPointerCapture(e.pointerId);
+    }
     if (nurSchieben || werkzeug === "auswahl") zieht = { von: { clientX: e.clientX, clientY: e.clientY }, ausschnitt: sichtbar(), bewegt: false };
     if (nurSchieben) return svg.setPointerCapture(e.pointerId);
     verwerfeBauFrage();
@@ -1445,6 +1578,7 @@ export function oeffneEditor(k: EditorKontext): void {
   });
   /** Vorschau zum Zeiger, auch wenn sich nur der Ausschnitt darunter bewegt hat. */
   function zeigerBewegt(e: Zeigerort) {
+    if (wahlRahmen) return zeigeRahmen(e);
     // Bei offener Rückfrage bleibt die Vorschau an der Stelle, nach der gefragt ist
     if (bauFrage) return;
     if (werkzeug === "stellplatz") {
@@ -1465,6 +1599,7 @@ export function oeffneEditor(k: EditorKontext): void {
     if (werkzeug === "stellplatz" && !bauFrage) zeigeBaukosten();
   });
   svg.addEventListener("pointercancel", () => {
+    beendeRahmen();
     beendeZiehen();
     verwerfeBauFrage();
     start = startRoh = null;
@@ -1507,6 +1642,7 @@ export function oeffneEditor(k: EditorKontext): void {
     e.preventDefault();
   });
   svg.addEventListener("pointerup", (e) => {
+    if (wahlRahmen) return waehleImRahmen(e);
     const verschoben = zieht?.bewegt ?? false;
     beendeZiehen();
     if (verschoben) start = startRoh = null;

@@ -5,7 +5,7 @@ import {
 } from "./plaetze";
 import { analysiereHof, platzErreichbar, teilabrissLaesstMindestmass, type HofAnalyse } from "../depot/analyse";
 import {
-  abreissen, baueLadestation, baueLadestationAus, flaechenTeilAn, hatStation, ladeHof, ohneUngueltigeGasse, pruefeWachstum, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type Ladestation, type StationsOrt, type ZukaufFehler,
+  abreissen, baueLadestation, baueLadestationAus, flaechenTeilAn, hatStation, ladeHof, leistungOk, ohneUngueltigeGasse, pruefeWachstum, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type Ladestation, type StationsOrt, type ZukaufFehler,
 } from "../depot/hof";
 import { enthaelt, flaecheM2, ueberlappt, type Rechteck, type Seite } from "../depot/rechteck";
 import { hallenVerbuende, hoechstensStationen, ordneHallenStationen, setzeHallenStationen } from "../depot/hallenstationen";
@@ -446,6 +446,81 @@ export function planBaueLadestationAus(plan: HofPlan, k: PlanKontext, ort: Stati
     if (baueLadestationAus(plan.hof, ohneGrenze(), ort, k.ctx.cfg) === null) return { ok: false, fehler: "unbekannt" };
     const erstattungEur = cent(planKosten(plan, k.gebaut, k.ctx.cfg).erstattungEur - vorher);
     return { ok: true, geplant: erstattungEur === 0, erstattungEur };
+  });
+}
+
+/** Platz, an dem eine Ladestation stehen kann (A3d-30): ein einzelner Stellplatz oder ein Platz einer Stellplatzfläche, mit und ohne Weg. */
+export interface StationsPlatz {
+  ort: StationsOrt;
+  r: Rechteck;
+  /** Id des Verbunds, zu dem er gehört. */
+  verbund: number;
+  erreichbar: boolean;
+  ausgeruestet: boolean;
+}
+
+/** Alle Plätze für Ladestationen in der Reihenfolge der Verbünde und Nummern. In der Halle gilt eine Anzahl (A3d-25). */
+export function stationsPlaetze(hof: Betriebshof, a: HofAnalyse): StationsPlatz[] {
+  return a.verbuende.flatMap(({ id, typ }): StationsPlatz[] => {
+    if (typ === "stellplatz") {
+      const b = hof.bauteile.find((x) => x.id === id)!;
+      return [{ ort: id, r: { x: b.x, y: b.y, b: b.b, t: b.t }, verbund: id, erreichbar: a.verbunden.has(id), ausgeruestet: hatStation(b) }];
+    }
+    const fl = a.flaechen.get(id);
+    return !fl ? [] : fl.muster.plaetze.map((pl) => ({ ort: { x: pl.x, y: pl.y }, r: { x: pl.x, y: pl.y, b: pl.b, t: pl.t }, verbund: id, erreichbar: platzErreichbar(fl, pl), ausgeruestet: fl.stationen.has(pl.nr) }));
+  });
+}
+
+/** Was eine Mehrfachauswahl ergäbe: neue Stationen, kostenlos zurückgenommene Ausbauten und übersprungene Plätze je Grund. */
+export interface StationenFolge {
+  neu: StationsOrt[];
+  zurueck: StationsOrt[];
+  vorhanden: number;
+  nichtErreichbar: number;
+  kostenEur: number;
+}
+
+/** Schlüssel eines Platzes: Id des Stellplatzes oder Lage auf der Fläche. */
+const ortSchluessel = (o: StationsOrt): string => (typeof o === "number" ? String(o) : [o.x, o.y].map((v) => Math.round(v * 1e4)).join());
+
+/**
+ * Folgen des gemeinsamen Einbaus (A3d-30), null bei einem unbekannten Platz. Nicht erreichbare Plätze bekommen auf keiner
+ * Flächenart eine neue Station. War dort der Ausbau einer gekauften geplant, bleibt sie wie beim einzelnen Einbau.
+ */
+export function pruefeLadestationen(plan: HofPlan, k: PlanKontext, orte: readonly StationsOrt[]): StationenFolge | null {
+  return ermittleStationen(plan, k, orte)?.folge ?? null;
+}
+/** Dazu `alte`: Ort, Leistung und Id der gekauften Stationen, die zurückkommen. */
+function ermittleStationen(plan: HofPlan, k: PlanKontext, orte: readonly StationsOrt[]): { folge: StationenFolge; alte: { ort: StationsOrt; kw?: number; id?: number }[] } | null {
+  const a = analysiereHof(plan.hof, k.ctx), alte: { ort: StationsOrt; kw?: number; id?: number }[] = [];
+  const plaetze = new Map(stationsPlaetze(plan.hof, a).map((p) => [ortSchluessel(p.ort), p]));
+  const ausgebaut = new Map(ausgebauteStationen(plan, k.gebaut, a).map((x) => [ortSchluessel(x.platz), x.station]));
+  const f: StationenFolge = { neu: [], zurueck: [], vorhanden: 0, nichtErreichbar: 0, kostenEur: 0 };
+  for (const s of new Set(orte.map(ortSchluessel))) {
+    const p = plaetze.get(s), station = ausgebaut.get(s), gekauft = p && mitGekaufter(k, p.ort);
+    if (!p) return null;
+    if (p.ausgeruestet) f.vorhanden++;
+    else if (station || gekauft) {
+      f.zurueck.push(p.ort);
+      alte.push(station ? { ort: station, kw: station.ladeleistungKw, id: station.id } : { ort: p.ort, kw: gekauft!.ladeleistungKw });
+    } else if (p.erreichbar) f.neu.push(p.ort);
+    else f.nichtErreichbar++;
+  }
+  f.kostenEur = cent(f.neu.length * k.ctx.cfg.ladestationEur);
+  return { folge: f, alte };
+}
+
+/** Plant Ladestationen an allen Plätzen in einem Schritt (A3d-30). `kw` gilt für die neuen, vorhandene und zurückgenommene behalten ihre Leistung. */
+export function planBaueLadestationen(plan: HofPlan, k: PlanKontext, orte: readonly StationsOrt[], kw: number): ({ ok: true } & StationenFolge) | { ok: false; fehler: "unbekannt" | "leistung" | "nichts" } {
+  const e = ermittleStationen(plan, k, orte), { cfg } = k.ctx;
+  if (!e) return { ok: false, fehler: "unbekannt" };
+  const { folge: f, alte } = e;
+  if (!leistungOk(kw, cfg.ladeleistungKw)) return { ok: false, fehler: "leistung" };
+  if (!f.neu.length && !f.zurueck.length) return { ok: false, fehler: "nichts" };
+  return schritt(plan, cfg, () => {
+    for (const { ort, ...wie } of alte) baueLadestation(plan.hof, ohneGrenze(), ort, cfg, wie);
+    for (const o of f.neu) baueLadestation(plan.hof, ohneGrenze(), o, cfg, { kw });
+    return { ok: true, ...f };
   });
 }
 
