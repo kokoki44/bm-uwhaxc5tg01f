@@ -4,14 +4,14 @@ import {
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext, type Ladestation,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
-import { platzAn, reihenRichtung, stellflaechenMuster, type Aufstellung, type FlaechenMuster, type Reihen } from "./stellflaeche";
+import { musterOhneWeg, platzAn, reihenRichtung, stellflaechenMuster, type Aufstellung, type FlaechenMuster, type FlaechenPlatz, type Reihen } from "./stellflaeche";
 import { beruehrendePaare, beruehrenSich, bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
 
 export type HofMeldungCode =
   | "keinTor" | "torNichtAmRand" | "nichtVerbunden" | "getrennteNetze" | "stellplatzNichtErreichbar" | "halleNichtErreichbar"
-  | "sackgasse" | "keineWendemoeglichkeit" | "verbundZuKlein" | "flaecheNichtErreichbar" | "gasseOhneAnschluss";
+  | "sackgasse" | "keineWendemoeglichkeit" | "verbundZuKlein" | "flaecheNichtErreichbar" | "gasseOhneAnschluss" | "flaecheOhneZufahrt" | "plaetzeOhneZufahrt";
 
 /** Stellplatzfläche nach der Analyse (A3d-9, A3d-10): Muster über das Rechteck des Verbunds, angeschlossene Gassen. */
 export interface FlaechenInfo {
@@ -21,11 +21,13 @@ export interface FlaechenInfo {
   /** Richtung der Reihen, beim Verbund nach der Wahl aus A3d-9a. */
   reihen: Reihen;
   muster: FlaechenMuster;
-  /** Je Gasse: liegen an mindestens einem Ende über die ganze Gassenbreite erreichbare Tore oder Fahrwege? */
+  /** Fläche ohne Fahrgassen, jeder Platz liegt am Rand (A3d-28)? */
+  ohneWeg: boolean;
+  /** Je Gasse, ohne Weg je Platz (`FlaechenPlatz.gasse`): Ist sie an erreichbare Tore oder Fahrwege angeschlossen? Für einen Platz gilt `platzErreichbar`. */
   angeschlossen: boolean[];
-  /** Fahrflächen (Tor oder Fahrweg) je Gasse, an denen sie hängt; mehrere, wenn sie an einer Fuge endet; leer ohne Anschluss. */
+  /** Fahrflächen (Tor oder Fahrweg) je Gasse oder Platz, an denen er hängt; mehrere, wenn er an einer Fuge endet; leer ohne Anschluss. */
   anschlussAn: number[][];
-  /** Erreichbare Plätze (Platz an einer angeschlossenen Gasse). */
+  /** Zahl der erreichbaren Plätze (`platzErreichbar`). */
   erreichbar: number;
   /** Ladestationen nach Platznummer, auch an nicht erreichbaren Plätzen (A3d-25). */
   stationen: ReadonlyMap<number, Ladestation>;
@@ -33,6 +35,9 @@ export interface FlaechenInfo {
 
 /** Stellplatzfläche ohne ihre Ladestationen: was für die Plätze der Busse zählt. */
 export type FlaechenPlaetze = Omit<FlaechenInfo, "stationen">;
+
+/** Erreicht ein Bus diesen Platz der Fläche, über eine angeschlossene Gasse oder ohne Weg über seine Stirnseite (A3d-10, A3d-28)? */
+export const platzErreichbar = (fl: Pick<FlaechenPlaetze, "angeschlossen">, pl: FlaechenPlatz): boolean => fl.angeschlossen[pl.gasse];
 
 export interface HofMeldung {
   code: HofMeldungCode;
@@ -252,11 +257,15 @@ function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bautei
   });
 }
 
-/** Plätze im Muster und davon erreichbare Plätze (an einer angeschlossenen Gasse). */
+/** Muster einer Fläche über das Rechteck r mit den Einstellungen von e; `reihen` nur für einen Verbund (A3d-9a). */
+const musterVon = (r: Rechteck, e: Bauteil, cfg: BetriebshofConfig, reihen?: Reihen): FlaechenMuster =>
+  e.ohneWeg ? musterOhneWeg(r, e.platzKurzM!, e.platzLangM!, e.ohneWeg) : stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, gasseVon(e, cfg), reihen);
+
+/** Plätze im Muster und davon erreichbare Plätze (an einer angeschlossenen Gasse). Nur für Flächen mit Weg, die anderen verschmelzen nie. */
 function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig, reihen?: Reihen): { alle: number; erreichbar: number } {
-  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, gasseVon(e, cfg), reihen);
-  const an = gassenAnschluss(m, fahrErreichbar, cfg);
-  return { alle: m.plaetze.length, erreichbar: m.plaetze.filter((pl) => an[pl.gasse].length > 0).length };
+  const m = musterVon(r, e, cfg, reihen);
+  const angeschlossen = gassenAnschluss(m, fahrErreichbar, cfg).map((x) => x.length > 0);
+  return { alle: m.plaetze.length, erreichbar: m.plaetze.filter((pl) => platzErreichbar({ angeschlossen }, pl)).length };
 }
 
 /**
@@ -399,7 +408,7 @@ export function kapazitaetVon(b: Bauteil, zugang: Kontakt[], ctx: HofKontext): K
 
 /** Kapazität einer Stellplatzfläche: Plätze nach dem Muster (A3d-9) über das Rechteck r mit den Einstellungen von e; `reihen` für einen Verbund (A3d-9a). */
 export function flaechenKapazitaet(r: Rechteck, e: Bauteil, cfg: BetriebshofConfig, reihen?: Reihen): Kapazitaet {
-  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, gasseVon(e, cfg), reihen);
+  const m = musterVon(r, e, cfg, reihen);
   return { art: "stellflaeche", plaetze: m.plaetze.length, platzKurzM: e.platzKurzM!, platzLangM: e.platzLangM!, aufstellung: e.aufstellung! };
 }
 
@@ -498,7 +507,20 @@ const laengsteZufahrt = (zug: Kontakt[], s?: Seite) =>
   Math.max(0, ...vereinige(zug.filter((k) => !s || k.seite === s).map((k) => [k.von, k.bis] as [number, number])).map(([a, b]) => b - a));
 
 /** Liegt eine Stirnseite von r in ganzer Länge an den Zufahrten? Nur dann erreicht ein Bus den Stell- oder Ladeplatz. */
-export const anStirnseite = (r: Rechteck, zug: Kontakt[]): boolean => stirnseiten(r).some((s) => laengsteZufahrt(zug, s) >= seitenLaenge(r, s) - EPS);
+export const anStirnseite = (r: Rechteck, zug: Kontakt[]): boolean => stirnseitenAmWeg(r, zug, stirnseiten(r)).length > 0;
+
+/** Die Seiten aus `seiten`, die in ganzer Länge an den Zufahrten liegen. */
+const stirnseitenAmWeg = (r: Rechteck, zug: Kontakt[], seiten: readonly Seite[]): Seite[] => seiten.filter((s) => laengsteZufahrt(zug, s) >= seitenLaenge(r, s) - EPS);
+
+/**
+ * Zufahrt eines Platzes auf einer Fläche ohne Weg (A3d-28), nach derselben Regel wie beim einzelnen Stellplatz: die
+ * Stirnseiten am Rand der Fläche, die ganz an Fahrflächen aus `fahr` liegen, und die Ids dieser Fahrflächen.
+ */
+export function zufahrtOhneWeg(pl: FlaechenPlatz, fahr: readonly Bauteil[]): { seiten: Seite[]; an: number[] } {
+  const zug = fahr.map((d) => ({ id: d.id, k: kontakt(pl, d) })).filter((x): x is { id: number; k: Kontakt } => !!x.k);
+  const seiten = stirnseitenAmWeg(pl, zug.map((x) => x.k), pl.gegenstirn ? [pl.stirn, pl.gegenstirn] : [pl.stirn]);
+  return { seiten, an: zug.filter((x) => seiten.includes(x.k.seite)).map((x) => x.id) };
+}
 
 /** Ist die Fahrfläche groß genug, dass ein Bus darauf vorwärts wenden kann? */
 export const istWendeflaeche = (r: Rechteck, cfg: BetriebshofConfig) => Math.min(r.b, r.t) >= cfg.wendeflaecheMinM - EPS;
@@ -716,7 +738,7 @@ interface PlatzRechnung extends PlatzAnalyse {
 /**
  * Zwischenergebnisse für viele Proben desselben Hofs: Der Schutz belegter Plätze (A3d-17) versucht viele Trennungen, die
  * sich nur in den Merkmalen `eigenstaendig` und `reihenFest` unterscheiden. Ein Speicher gilt nur für Höfe, in denen
- * Teile mit derselben Id bis auf diese Merkmale, die Gassenbreite und die Ladestationen gleich sind; Teile und Grundstück dürfen wechseln.
+ * Teile mit derselben Id bis auf diese Merkmale, die Gassenbreite, das Feld `ohneWeg` und die Ladestationen gleich sind; Teile und Grundstück dürfen wechseln.
  */
 export type AnalyseSpeicher = Map<string, NetzSpeicher>;
 
@@ -724,9 +746,9 @@ export type AnalyseSpeicher = Map<string, NetzSpeicher>;
 interface NetzSpeicher {
   netz: Fahrnetz;
   zugang: Map<number, Kontakt[]>;
-  /** Teile, die sich berühren, nach den Ids aller Teile. */
+  /** Teile, die sich berühren, nach allen Teilen (`kennung`). */
   paare: Map<string, [number, number][]>;
-  /** Plätze einer Fläche für sich allein (`mitGasse`). */
+  /** Plätze einer Fläche für sich allein (`kennung`). */
   jeTeil: Map<string, { alle: number; erreichbar: number }>;
   /** Je Gruppe von Flächen (Ids, Gassenbreite und festgehaltene Reihen): Richtung der Reihen, oder null, wenn sie nicht verschmilzt. */
   reihen: Map<string, Reihen | null>;
@@ -738,8 +760,8 @@ interface NetzSpeicher {
   fertig: Map<string, PlatzRechnung>;
 }
 
-/** Id und gespeicherte Gassenbreite eines Teils als Schlüssel im Speicher. */
-const mitGasse = (b: Bauteil): string => (b.gasseM === undefined ? `${b.id}` : `${b.id}g${b.gasseM}`);
+/** Id eines Teils mit seiner Gassenbreite oder der Richtung ohne Weg als Schlüssel im Speicher. */
+const kennung = (b: Bauteil): string => (b.ohneWeg ? `${b.id}w${b.ohneWeg}` : b.gasseM === undefined ? `${b.id}` : `${b.id}g${b.gasseM}`);
 
 /** Wert aus dem Speicher, beim ersten Mal gerechnet. */
 function merke<K, V>(m: Map<K, V>, k: K, rechne: () => V): V {
@@ -754,7 +776,7 @@ function rechnePlaetze(hof: Betriebshof, ctx: HofKontext, speicher: AnalyseSpeic
   const s = merke(speicher, [f.x, f.y, f.b, f.t, ...fahr.map((b) => b.id)].join(), (): NetzSpeicher => ({
     netz: fahrnetz(f, fahr, cfg), zugang: new Map(), paare: new Map(), jeTeil: new Map(), reihen: new Map(), flaechen: new Map(), hallen: new Map(), fertig: new Map(),
   }));
-  return merke(s.fertig, alle.map((b) => `${mitGasse(b)}${b.eigenstaendig ? "e" : ""}${b.reihenFest ?? ""}`).join(), () => {
+  return merke(s.fertig, alle.map((b) => `${kennung(b)}${b.eigenstaendig ? "e" : ""}${b.reihenFest ?? ""}`).join(), () => {
     const { erreichbar, fahrErreichbar } = s.netz;
     const zugang = new Map<number, Kontakt[]>();
     for (const b of alle) {
@@ -763,13 +785,13 @@ function rechnePlaetze(hof: Betriebshof, ctx: HofKontext, speicher: AnalyseSpeic
     }
     // Gewählte Richtung der Reihen je Flächen-Verbund (Schlüssel: kleinste Id)
     const reihenVon = new Map<number, Reihen>();
-    const jeTeil = (b: Bauteil) => merke(s.jeTeil, mitGasse(b), () => flaechenPlaetze(b, b, fahrErreichbar, cfg));
+    const jeTeil = (b: Bauteil) => merke(s.jeTeil, kennung(b), () => flaechenPlaetze(b, b, fahrErreichbar, cfg));
     const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche(cfg), (g) => {
       if (g[0].typ !== "stellflaeche") return true;
-      const reihen = merke(s.reihen, g.map((b) => `${mitGasse(b)}${b.reihenFest ?? ""}`).join(), () => verbundReihen(g, fahrErreichbar, cfg, jeTeil));
+      const reihen = merke(s.reihen, g.map((b) => `${kennung(b)}${b.reihenFest ?? ""}`).join(), () => verbundReihen(g, fahrErreichbar, cfg, jeTeil));
       if (reihen) reihenVon.set(g[0].id, reihen);
       return reihen !== null;
-    }, merke(s.paare, alle.map((b) => b.id).join(), () => beruehrendePaare(alle, cfg)));
+    }, merke(s.paare, alle.map(kennung).join(), () => beruehrendePaare(alle, cfg)));
     const nachId = new Map(alle.map((b) => [b.id, b]));
     const verbunden = new Set<number>(erreichbar);
     // Ein Bus erreicht einen einzelnen Platz, wenn eine Stirnseite ganz an Fahrweg oder Tor grenzt
@@ -782,14 +804,14 @@ function rechnePlaetze(hof: Betriebshof, ctx: HofKontext, speicher: AnalyseSpeic
         if (merke(s.hallen, v.teile.join(), () => hallenPlaetzeImVerbund(teile(), zugang, kleinsterBus(ctx.busse), cfg) > 0)) for (const id of v.teile) verbunden.add(id);
       } else if (v.typ === "stellflaeche") {
         // Stellplatzflächen (A3d-10): Eine Gasse ist angeschlossen, wenn an einem ihrer Enden auf mindestens 3,5 m
-        // erreichbare Tore oder Fahrwege liegen. Plätze an angeschlossenen Gassen sind erreichbar.
-        const fl = merke(s.flaechen, `${teile().map(mitGasse).join()}${reihenVon.get(v.id) ?? ""}`, () => {
+        // erreichbare Tore oder Fahrwege liegen. Plätze an angeschlossenen Gassen sind erreichbar. Ohne Weg zählt jeder Platz für sich (A3d-28).
+        const fl = merke(s.flaechen, `${teile().map(kennung).join()}${reihenVon.get(v.id) ?? ""}`, () => {
           const rechteck = umriss(teile()), e = nachId.get(v.id)!;
-          const reihen = reihenVon.get(v.id) ?? reihenRichtung(rechteck, e.aufstellung!);
-          const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, gasseVon(e, cfg), reihen);
-          const anschlussAn = gassenAnschluss(muster, fahrErreichbar, cfg);
+          const reihen = e.ohneWeg ?? reihenVon.get(v.id) ?? reihenRichtung(rechteck, e.aufstellung!);
+          const muster = musterVon(rechteck, e, cfg, reihen), amRand = e.ohneWeg ? fahrErreichbar.filter((d) => kontakt(rechteck, d)) : [];
+          const anschlussAn = e.ohneWeg ? muster.plaetze.map((pl) => zufahrtOhneWeg(pl, amRand).an) : gassenAnschluss(muster, fahrErreichbar, cfg);
           const angeschlossen = anschlussAn.map((x) => x.length > 0);
-          return { id: v.id, rechteck, reihen, muster, angeschlossen, anschlussAn, erreichbar: muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length };
+          return { id: v.id, rechteck, reihen, muster, ohneWeg: !!e.ohneWeg, angeschlossen, anschlussAn, erreichbar: muster.plaetze.filter((pl) => platzErreichbar({ angeschlossen }, pl)).length };
         });
         flaechen.set(v.id, fl);
         if (fl.erreichbar > 0) for (const id of v.teile) verbunden.add(id);
@@ -849,7 +871,10 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext, speicher?: Anal
       if (pl) stationen.set(pl.nr, s);
     }
     flaechen.set(v.id, { ...fl, stationen });
-    if (fl.erreichbar > 0) {
+    if (fl.ohneWeg) {
+      // Sie darf ohne Weg geplant und gekauft werden (A3d-28): Das macht den Hof nicht ungültig
+      if (!fl.erreichbar || fl.erreichbar < fl.muster.plaetze.length) warnungen.push({ code: fl.erreichbar ? "plaetzeOhneZufahrt" : "flaecheOhneZufahrt", bauteil: v.id });
+    } else if (fl.erreichbar > 0) {
       if (fl.angeschlossen.some((x) => !x)) warnungen.push({ code: "gasseOhneAnschluss", bauteil: v.id });
     } else fehler.push({ code: "flaecheNichtErreichbar", bauteil: v.id });
   }
@@ -930,7 +955,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext, speicher?: Anal
     else if (k.art === "stellflaeche") {
       const fl = flaechen.get(v.id)!;
       summe.flaechenplaetze += fl.erreichbar;
-      if (fl.stationen.size) summe.ladepunkte += fl.muster.plaetze.filter((pl) => fl.stationen.has(pl.nr) && fl.angeschlossen[pl.gasse]).length;
+      if (fl.stationen.size) summe.ladepunkte += fl.muster.plaetze.filter((pl) => fl.stationen.has(pl.nr) && platzErreichbar(fl, pl)).length;
     }
     else if (k.art === "werkstatt") summe.werkstattArbeitsplaetze += k.arbeitsplaetze;
     else if (k.art === "tankstelle") summe.zapfsaeulen += k.zapfsaeulen;

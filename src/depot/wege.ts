@@ -1,7 +1,7 @@
 import type { BetriebshofConfig } from "../config";
-import type { HofAnalyse } from "./analyse";
+import { platzErreichbar, zufahrtOhneWeg, type HofAnalyse } from "./analyse";
 import { BEFAHRBAR, BUSANLAGE, BUSPLATZ, hatStation, type Bauteil, type Betriebshof } from "./hof";
-import { seitenTiefe } from "./rechteck";
+import { seitenTiefe, type Seite } from "./rechteck";
 
 /** Weg eines Busses vom Tor zu einem Bauteil, auf dem 1-m-Raster über Tor und Fahrwege. */
 export interface Weg {
@@ -199,23 +199,31 @@ export function berechneWege(hof: Betriebshof, a: HofAnalyse, cfg: BetriebshofCo
     return opts.sort((p, q) => p[0] - q[0])[0][1];
   }
 
-  // Wege zu den Plätzen der Stellplatzflächen: von der nächsten Gassenzelle vor der Stirnseite in die Mitte des Platzes
-  const flaechenPlaetze = new Map<string, Weg>();
+  // Wege zu den Plätzen der Stellplatzflächen: von der nächsten Gassenzelle vor der Stirnseite in die Mitte des Platzes,
+  // ohne Weg von der nächsten Zelle des Fahrwegs oder Tors, an dem die Stirnseite liegt (A3d-28)
+  const flaechenPlaetze = new Map<string, Weg>(), fahrFlaechen = hof.bauteile.filter((d) => BEFAHRBAR.includes(d.typ) && a.verbunden.has(d.id));
   for (const fl of a.flaechen.values())
     for (const pl of fl.muster.plaetze) {
-      const kennung = gassenZellen.get(`${fl.id}:${pl.gasse}`);
-      if (kennung === undefined) continue;
+      const gasse = gassenZellen.get(`${fl.id}:${pl.gasse}`);
+      if (!platzErreichbar(fl, pl) || (!fl.ohneWeg && gasse === undefined)) continue;
       let best = Infinity, bestZelle = -1;
-      for (let n = 0; n < W * H; n++) {
-        if (fahrbar[n] !== kennung || !Number.isFinite(dist[n])) continue;
+      const pruefe = (n: number, stirn: Seite) => {
+        if (!Number.isFinite(dist[n])) return;
         const mx = f.x + (n % W) + 0.5, my = f.y + Math.floor(n / W) + 0.5;
-        // Zelle vor der Stirnseite: entlang der Gasse innerhalb der Platzbreite, quer dazu die nächste Zeile
-        const vor = pl.stirn === "n" || pl.stirn === "s" ? mx >= pl.x && mx < pl.x + pl.b : my >= pl.y && my < pl.y + pl.t;
-        if (!vor) continue;
-        const abstand = pl.stirn === "s" ? my - (pl.y + pl.t) : pl.stirn === "n" ? pl.y - my : pl.stirn === "o" ? mx - (pl.x + pl.b) : pl.x - mx;
-        const d = dist[n] + Math.abs(abstand) + (pl.stirn === "n" || pl.stirn === "s" ? pl.t : pl.b) / 2;
+        // Zelle vor der Stirnseite: entlang der Gasse oder des Fahrwegs innerhalb der Platzbreite, quer dazu die nächste Zeile
+        const vor = stirn === "n" || stirn === "s" ? mx >= pl.x && mx < pl.x + pl.b : my >= pl.y && my < pl.y + pl.t;
+        if (!vor) return;
+        const abstand = stirn === "s" ? my - (pl.y + pl.t) : stirn === "n" ? pl.y - my : stirn === "o" ? mx - (pl.x + pl.b) : pl.x - mx;
+        const d = dist[n] + Math.abs(abstand) + seitenTiefe(pl, stirn) / 2;
         if (d < best) (best = d), (bestZelle = n);
-      }
+      };
+      if (fl.ohneWeg)
+        for (const stirn of zufahrtOhneWeg(pl, fahrFlaechen).seiten) {
+          const quer = stirn === "n" || stirn === "s", rand = stirn === "n" ? pl.y - f.y - 1 : stirn === "s" ? pl.y + pl.t - f.y : stirn === "w" ? pl.x - f.x - 1 : pl.x + pl.b - f.x;
+          const von = quer ? pl.x - f.x : pl.y - f.y, bis = von + (quer ? pl.b : pl.t);
+          for (let p = Math.floor(von); p < bis; p++) pruefe(quer ? Math.round(rand) * W + p : p * W + Math.round(rand), stirn);
+        }
+      else for (let n = 0; n < W * H; n++) if (fahrbar[n] === gasse) pruefe(n, pl.stirn);
       if (bestZelle < 0) continue;
       const punkte: [number, number][] = [];
       for (let n = bestZelle; n >= 0; n = vor[n]) punkte.push([f.x + (n % W) + 0.5, f.y + Math.floor(n / W) + 0.5]);

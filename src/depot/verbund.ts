@@ -16,9 +16,9 @@ export interface Verbund {
   teile: number[];
 }
 
-/** Dürfen zwei Rechtecke verschmelzen? Gleicher Typ, Typ verschmilzt, gemeinsame Kante mindestens `verbundKontaktMinM`. */
+/** Dürfen zwei Rechtecke verschmelzen? Gleicher Typ, Typ verschmilzt, gemeinsame Kante mindestens `verbundKontaktMinM`. Flächen ohne Weg verschmelzen nie (A3d-28). */
 export function beruehrenSich(a: Bauteil, b: Bauteil, cfg: BetriebshofConfig): boolean {
-  if (a.typ !== b.typ || !cfg.verbundTypen.includes(a.typ)) return false;
+  if (a.typ !== b.typ || !cfg.verbundTypen.includes(a.typ) || a.ohneWeg || b.ohneWeg) return false;
   const k = kontakt(a, b);
   return !!k && k.bis - k.von >= cfg.verbundKontaktMinM - 1e-9;
 }

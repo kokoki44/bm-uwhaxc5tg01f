@@ -1,5 +1,5 @@
 import { config } from "../config";
-import { analysiereHof, type FlaechenInfo, type HofAnalyse, type HofMeldung, type Kapazitaet, type TrennGrund } from "../depot/analyse";
+import { analysiereHof, platzErreichbar, zufahrtOhneWeg, type FlaechenInfo, type HofAnalyse, type HofMeldung, type Kapazitaet, type TrennGrund } from "../depot/analyse";
 import {
   BAUBAR, BEFAHRBAR, baukostenEur, groessterJeBauart, hatStation, mindestmass, passtBus, pruefeLage, zukaufHoechstM, zukaufKostenEur,
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext, type StationsOrt,
@@ -14,7 +14,7 @@ import {
   abrissErstattungEur, ausgebauteStationen, ausgebautInHalle, geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planBaueLadestation, planBaueLadestationAus, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeHallenStationen, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
   type HofPlan, type KaufPruefung, type PlanKontext, type SchrittFolgen,
 } from "../fleet/plan";
-import { stellflaechenMuster, ungenutztM2, type Aufstellung, type FlaechenMuster, type FlaechenPlatz } from "../depot/stellflaeche";
+import { stellflaechenMuster, tiefenOhneWeg, ungenutztM2, type Aufstellung, type FlaechenMuster, type FlaechenPlatz } from "../depot/stellflaeche";
 import { gasseVon, laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
 import { t, type TextKey } from "../i18n";
@@ -468,9 +468,12 @@ export function oeffneEditor(k: EditorKontext): void {
     const rest = ungenutztM2(m.ungenutzt);
     return t("editor.flaeche.vorschau", { n: m.plaetze.length, gassen: m.gassen.length }) + (rest > 0 ? " " + t("editor.flaeche.ungenutzt", { m: zahl(rest) }) : "");
   }
+  /** Eine Fläche ohne Weg passt mit der neuen Wahl nicht mehr in ihre Tiefe (A3d-28). */
+  const tiefeText = ([eine, zwei]: readonly [number, number], b: Bauteil) => t("editor.flaeche.aendernTiefe", { name: bezeichnung(b), eine: zahl(eine), zwei: zahl(zwei) });
   function baufehlerText(fehler: BauFehler, typ: BauteilTyp): string {
+    const [eine, zwei] = tiefenOhneWeg(flaechenWahl().platzLangM);
     const m = mindestmass(typ, k.ctx);
-    return t(`editor.baufehler.${fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang), gasse: zahl(cfg.stellflaeche.gassenbreiteM) });
+    return t(`editor.baufehler.${fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang), gasse: zahl(cfg.stellflaeche.gassenbreiteM), eine: zahl(eine), zwei: zahl(zwei) });
   }
 
   /** Meldung unter dem Bauen: Fehler rot mit Warnzeichen, Erfolg neutral. */
@@ -934,7 +937,7 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   /** Auswählen lassen sich erreichbare Plätze, und alle mit Ladestation, damit sie sich immer ausbauen lässt. */
-  const waehlbar = (fl: FlaechenInfo, pl: FlaechenPlatz) => fl.angeschlossen[pl.gasse] || !!stationAmPlatz(fl, pl);
+  const waehlbar = (fl: FlaechenInfo, pl: FlaechenPlatz) => platzErreichbar(fl, pl) || !!stationAmPlatz(fl, pl);
 
   /** Stellplatzfläche in der Auswahl: erreichbare Plätze, Platz wählen (Weg und Zeit, ohne Maus), Platzgröße und Aufstellung ändern. */
   function flaechenAuswahl(b: Bauteil, verbundId: number): Node[] {
@@ -953,7 +956,7 @@ export function oeffneEditor(k: EditorKontext): void {
     if (pw) out.push(h("p", { "data-testid": "auswahl-platz-weg", class: "fett", text: t("editor.flaeche.platzWeg", { nr: ausgewaehlterPlatz!.split(":")[1], m: zahl(pw.laengeM), s: zahl(pw.fahrzeitS), kmh: cfg.hofGeschwindigkeitKmh }) }));
     const [flaeche, nr] = (ausgewaehlterPlatz ?? "").split(":").map(Number), pl = flaeche === verbundId ? fl.muster.plaetze[nr - 1] : undefined;
     if (pl) {
-      if (!fl.angeschlossen[pl.gasse]) out.push(h("p", { class: "warnung", text: t("station.nichtErreichbar", { nr }) }));
+      if (!platzErreichbar(fl, pl)) out.push(h("p", { class: "warnung", text: t("station.nichtErreichbar", { nr }) }));
       out.push(...stationsAuswahl({ x: pl.x, y: pl.y }, t("platz.flaeche", { flaeche: verbundId, nr }), stationAmPlatz(fl, pl)));
     }
     // Platzgröße oder Aufstellung ändern: gesperrt, wenn ein Bus seinen Platz verlöre, kein Platz bliebe oder ein zu kleines Teil allein stünde; bei weniger
@@ -969,20 +972,22 @@ export function oeffneEditor(k: EditorKontext): void {
     const neuGroesse = h("select", { id: "e-neu-groesse", "data-testid": "auswahl-flaeche-groesse" }, ...groessen.map((g) => h("option", { value: g.wert, text: g.text, selected: g === aktuell })));
     const neuAufstellung = h("select", { id: "e-neu-aufstellung", "data-testid": "auswahl-flaeche-aufstellung" },
       ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: t(`aufstellung.${a}`), selected: a === b.aufstellung })));
-    // Eine Fläche mit schmaleren Gassen aus einem älteren Spielstand bekommt dabei die neue Breite, auch bei gleicher Größe (A3d-27)
-    const gasse = gasseVon(b, cfg), gasseNeu = cfg.stellflaeche.gassenbreiteM;
+    // Eine Fläche mit schmaleren Gassen aus einem älteren Spielstand bekommt dabei die neue Breite, auch bei gleicher Größe (A3d-27). Ohne Weg gibt es keine Gassen (A3d-28)
+    const gasseNeu = cfg.stellflaeche.gassenbreiteM, gasse = b.ohneWeg ? gasseNeu : gasseVon(b, cfg);
     if (gasse !== gasseNeu) out.push(h("p", { class: "hilfe", "data-testid": "auswahl-flaeche-gasse", text: t("editor.flaeche.gasseAlt", { alt: zahl(gasse), neu: zahl(gasseNeu) }) }));
     const aendern = h("button", { type: "button", "data-testid": "auswahl-flaeche-aendern", text: gasse === gasseNeu ? t("editor.flaeche.aendern") : t("editor.flaeche.aendernGasse", { gasse: zahl(gasseNeu) }) });
     const bestaetigen = h("button", { type: "button", class: "primaer", "data-testid": "auswahl-flaeche-aendern-ja", hidden: true, text: t("editor.flaeche.aendernJa") });
     const neueWahl = (): FlaechenWahl => ({ ...groessen.find((x) => x.wert === neuGroesse.value)!.wahl, aufstellung: neuAufstellung.value as Aufstellung });
     const aendere = () => {
       const e = planAendereFlaeche(plan, planKontext, b.id, neueWahl());
+      if (!e.ok && e.fehler === "tiefe") return melde(tiefeText(e.tiefen, b));
       if (!e.ok) return melde(t(e.fehler === "keinPlatz" ? "editor.flaeche.aendernKeinPlatz" : e.fehler === "zuKlein" ? "editor.flaeche.aendernZuKlein" : e.fehler === "ladestation" ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
       ausgewaehlterPlatz = null;
       aenderung(t("editor.flaeche.geaendert", { name: bezeichnung(b) }), e);
     };
     aendern.addEventListener("click", () => {
       const folge = planeFlaechenAenderung(hof, b.id, neueWahl(), k.ctx)!;
+      if (folge.tiefen) return melde(tiefeText(folge.tiefen, b));
       // Belegte Plätze zuerst prüfen, an einer Kopie
       if (!aendereFlaeche(structuredClone(hof), b.id, neueWahl(), belegt, k.ctx))
         return melde(t(aendereFlaeche(ohneStationen(hof), b.id, neueWahl(), belegt, k.ctx) ? "editor.flaeche.aendernStation" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
@@ -1208,10 +1213,11 @@ export function oeffneEditor(k: EditorKontext): void {
       const stand = hallenStand(v);
       if (stand) svg.append(hallenZeichen(v, stand));
     }
+    const befahrbar = hof.bauteile.filter((b) => BEFAHRBAR.includes(b.typ) && analyse.verbunden.has(b.id));
     for (const fl of analyse.flaechen.values())
       for (const pl of fl.muster.plaetze) {
         const stand = stationAmPlatz(fl, pl);
-        if (stand) svg.append(stationsZeichen(pl, stand, new Set([pl.stirn])));
+        if (stand) svg.append(stationsZeichen(pl, stand, new Set(fl.ohneWeg && pl.gegenstirn ? zufahrtOhneWeg(pl, befahrbar).seiten : [pl.stirn])));
       }
     const w = ausgewaehlterPlatz ? wege.flaechenPlaetze.get(ausgewaehlterPlatz) : ausgewaehlt !== null ? wege.je.get(ausgewaehlt) : undefined;
     if (w) {

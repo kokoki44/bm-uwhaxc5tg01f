@@ -1,14 +1,14 @@
 import type { BetriebshofConfig } from "../config";
 import {
-  analysiereHof, analysierePlaetze, hallenPlaetzeImVerbund, hallenStreifenImVerbund, mindestmassImVerbund, nurAndereGasse, type AnalyseSpeicher, type HallenStreifen, type HofAnalyse, type HofSumme, type PlatzAnalyse,
+  analysiereHof, analysierePlaetze, hallenPlaetzeImVerbund, hallenStreifenImVerbund, mindestmassImVerbund, nurAndereGasse, platzErreichbar, type AnalyseSpeicher, type HallenStreifen, type HofAnalyse, type HofSumme, type PlatzAnalyse,
 } from "../depot/analyse";
 import {
-  bauen, flaechenTeilAn, passtBus, platzbedarf, setzeStationen, unterMindestmass, zukaufen, type Bauteil, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
+  bauen, flaechenTeilAn, passtBus, platzbedarf, setzeStationen, tiefePasst, unterMindestmass, zukaufen, type Bauteil, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
   type HofKontext, type Kasse, type Ladestation,
 } from "../depot/hof";
 import type { GrundstueckConfig } from "../config";
 import type { Rechteck, Seite } from "../depot/rechteck";
-import { platzAn, type FlaechenPlatz, type Reihen } from "../depot/stellflaeche";
+import { platzAn, tiefenOhneWeg, type FlaechenPlatz, type Reihen } from "../depot/stellflaeche";
 import { zufahrtRundum } from "../depot/hallenstationen";
 import { SEITEN, seitenTiefe, ueberlappt } from "../depot/rechteck";
 import { beruehrenSich, bildeVerbuende, type Verbund } from "../depot/verbund";
@@ -121,7 +121,7 @@ export function freiePlaetze(hof: Betriebshof, a: PlatzAnalyse, belegung: Belegu
   for (const fl of a.flaechen.values()) {
     if (!fl.erreichbar) continue;
     for (const pl of fl.muster.plaetze) {
-      if (!fl.angeschlossen[pl.gasse] || !passtBus(bus, pl, cfg)) continue;
+      if (!platzErreichbar(fl, pl) || !passtBus(bus, pl, cfg)) continue;
       const ref: PlatzRef = { art: "flaeche", id: fl.id, x: pl.x, y: pl.y };
       if (andere.some((x) => gleicherPlatz(x.platz, ref, a))) continue;
       out.push({ platz: ref, flaecheM2: pl.b * pl.t, nr: pl.nr });
@@ -415,7 +415,7 @@ function mitZerfall<T extends Schutz>(
   const bleibt = (b: Belegung | Wartend) => {
     if ("mit" in b && b.platz.art === "halle") return wartetWeiter(probe, danach, b, alle, ctx.cfg);
     const { platz } = neu(b), alt = platzImMuster(vorher, b.platz), pl = platzImMuster(danach, platz);
-    const da = (a: PlatzAnalyse, p: PlatzRef, x: FlaechenPlatz) => a.flaechen.get(a.verbundVon.get(p.id)!.id)!.angeschlossen[x.gasse];
+    const da = (a: PlatzAnalyse, p: PlatzRef, x: FlaechenPlatz) => platzErreichbar(a.flaechen.get(a.verbundVon.get(p.id)!.id)!, x);
     return !alt || (!!pl && Math.abs(alt.b - pl.b) < 1e-6 && Math.abs(alt.t - pl.t) < 1e-6 && (da(danach, platz, pl) || !da(vorher, b.platz, alt)));
   };
   return belegung.every(bleibt) ? { ...zerfall, zugeordnet } : schutz;
@@ -589,7 +589,7 @@ export function platzVerlust(hof: Betriebshof, a: HofAnalyse, n: HofAnalyse, neu
       if (!drin.length) continue;
       const fl = a.flaechen.get(v.id);
       if (drin.length === v.teile.length) summe += plaetze(a, v);
-      else if (fl) summe += fl.muster.plaetze.filter((pl) => fl.angeschlossen[pl.gasse] && teile.has(flaechenTeilAn(hof, pl.x + pl.b / 2, pl.y + pl.t / 2)?.id ?? -1)).length;
+      else if (fl) summe += fl.muster.plaetze.filter((pl) => platzErreichbar(fl, pl) && teile.has(flaechenTeilAn(hof, pl.x + pl.b / 2, pl.y + pl.t / 2)?.id ?? -1)).length;
       else
         for (const id of drin) {
           const k = a.kapazitaet.get(id)!;
@@ -636,23 +636,26 @@ export function zukaufenMitBelegung(
  * Teil einer Stellplatzfläche mit neuen Einstellungen. Festgehaltene Reihen gelten nur für die bisherigen, sonst bliebe
  * eine andere Aufstellung ohne Wirkung; dieselbe Wahl ändert nichts. Die Gasse bekommt die Breite neuer Flächen, wenn die Wahl
  * keine nennt (A3d-27); ändert sich nur sie, bleiben festgehaltene Reihen, sonst verlören Busse ohne Not ihren Platz.
+ * Eine Fläche ohne Weg bleibt ohne Weg und eine mit Weg mit; eine andere Aufstellung dreht die Reihen ohne Weg (A3d-28).
  */
 function mitWahl(b: Bauteil, wahl: FlaechenWahl, cfg: BetriebshofConfig): Bauteil {
-  const { reihenFest, ...rest } = b;
+  const { reihenFest, ...rest } = b, { gasseM = cfg.stellflaeche.gassenbreiteM, ohneWeg: _, ...neu } = wahl;
+  if (b.ohneWeg) return { ...rest, ...neu, ohneWeg: b.aufstellung === neu.aufstellung ? b.ohneWeg : b.ohneWeg === "x" ? "y" : "x" };
   const gleicheWahl = b.platzKurzM === wahl.platzKurzM && b.platzLangM === wahl.platzLangM && b.aufstellung === wahl.aufstellung;
-  return { ...rest, gasseM: cfg.stellflaeche.gassenbreiteM, ...wahl, ...(gleicheWahl && reihenFest ? { reihenFest } : {}) };
+  return { ...rest, ...neu, gasseM, ...(gleicheWahl && reihenFest ? { reihenFest } : {}) };
 }
 
 /**
  * Platzgröße oder Aufstellung einer Stellplatzfläche ändern (für alle Teile ihres Verbunds). Gesperrt, wenn danach ein
  * Bus keinen gültigen Platz hätte (A3d-13). Eine Ladestation muss ihren Platz behalten, und zwar erreichbar, wenn er es
- * vorher war (A3d-25). Liefert true, wenn geändert.
+ * vorher war (A3d-25). Eine Fläche ohne Weg muss auch danach eine passende Tiefe haben (A3d-28). Liefert true, wenn geändert.
  */
 export function aendereFlaeche(hof: Betriebshof, bauteilId: number, wahl: FlaechenWahl, belegung: Belegung[], ctx: HofKontext): boolean {
   const a = analysierePlaetze(hof, ctx);
   const v = a.verbundVon.get(bauteilId);
   if (!v || v.typ !== "stellflaeche") return false;
   const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl, ctx.cfg) : b)) };
+  if (!probe.bauteile.every((b) => !v.teile.includes(b.id) || tiefePasst(b))) return false;
   const stationen = stationsBelegung(hof);
   if (belegung.length || stationen.length) {
     const n = analysierePlaetze(probe, ctx), erreichbare = stationen.filter((b) => platzFrei(hof, a, [], b.mass, b.platz, ctx.cfg, b.busId));
@@ -681,15 +684,17 @@ export interface PlatzZahl {
  * `gesperrt`: Auf den Flächen, zu denen die geänderten Teile danach gehören, passt kein Platz mehr hinein, oder es ist
  * keiner mehr erreichbar, obwohl es vorher welche gab. Mit `zuKlein` ist der Grund ein anderer: Ein Teil unter dem
  * Mindestmaß stünde danach allein (A3d-19), auch eines aus dem Verbund eines Nachbarn; stand es schon vorher allein, sperrt
- * es nicht. `warnen`: Eine der Zahlen sinkt. Busse prüft `aendereFlaeche`.
+ * es nicht. Mit `tiefen` passt die Tiefe einer Fläche ohne Weg nicht mehr, genannt sind die für die neue Wahl passenden
+ * (A3d-28). `warnen`: Eine der Zahlen sinkt. Busse prüft `aendereFlaeche`.
  */
 export function planeFlaechenAenderung(
   hof: Betriebshof, bauteilId: number, wahl: FlaechenWahl, ctx: HofKontext,
-): { vorher: PlatzZahl; nachher: PlatzZahl; gesperrt: boolean; zuKlein?: true; warnen: boolean } | null {
+): { vorher: PlatzZahl; nachher: PlatzZahl; gesperrt: boolean; zuKlein?: true; tiefen?: [number, number]; warnen: boolean } | null {
   const a = analysierePlaetze(hof, ctx);
   const v = a.verbundVon.get(bauteilId);
   if (!v || v.typ !== "stellflaeche") return null;
-  const n = analysierePlaetze({ ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl, ctx.cfg) : b)) }, ctx);
+  const probe = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl, ctx.cfg) : b)) }, n = analysierePlaetze(probe, ctx);
+  const tiefeFalsch = probe.bauteile.some((b) => v.teile.includes(b.id) && !tiefePasst(b));
   const zaehle = (an: PlatzAnalyse, ids: number[]): PlatzZahl => {
     const flaechen = [...new Set(ids.map((id) => an.verbundVon.get(id)!.id))].map((id) => an.flaechen.get(id)!);
     return { alle: flaechen.reduce((s, f) => s + f.muster.plaetze.length, 0), erreichbar: flaechen.reduce((s, f) => s + f.erreichbar, 0) };
@@ -701,7 +706,7 @@ export function planeFlaechenAenderung(
   const keinPlatz = eigenNachher.alle === 0 || (eigenVorher.erreichbar > 0 && eigenNachher.erreichbar === 0);
   const passt = (an: PlatzAnalyse, id: number) => mindestmassImVerbund("stellflaeche", an.verbundVon.get(id)!.teile.map((x) => hof.bauteile.find((b) => b.id === x)!), ctx);
   const zuKlein = !keinPlatz && betroffen.some((id) => !passt(n, id) && passt(a, id)), gesperrt = keinPlatz || zuKlein;
-  return { vorher, nachher, gesperrt, ...(zuKlein ? { zuKlein } : {}), warnen: !gesperrt && (nachher.alle < vorher.alle || nachher.erreichbar < vorher.erreichbar) };
+  return { vorher, nachher, gesperrt, ...(zuKlein ? { zuKlein } : {}), ...(tiefeFalsch ? { tiefen: tiefenOhneWeg(wahl.platzLangM) } : {}), warnen: !gesperrt && (nachher.alle < vorher.alle || nachher.erreichbar < vorher.erreichbar) };
 }
 
 /** Ist der Platz für diesen Bus frei und passend? */
@@ -718,7 +723,7 @@ export function platzFrei(hof: Betriebshof, a: PlatzAnalyse, belegung: Belegung[
     return hallenPlaetzeImVerbund(v.teile.map((id) => hof.bauteile.find((b) => b.id === id)!), a.zugang, groesste([...drin, bus]), cfg) > drin.length;
   }
   const pl = platzImMuster(a, platz);
-  if (!pl || !a.flaechen.get(a.verbundVon.get(platz.id)!.id)!.angeschlossen[pl.gasse]) return false;
+  if (!pl || !platzErreichbar(a.flaechen.get(a.verbundVon.get(platz.id)!.id)!, pl)) return false;
   if (istStation(ohneBusId)) return true;
   return passtBus(bus, pl, cfg) && !belegung.some((x) => x.busId !== ohneBusId && !istStation(x.busId) && gleicherPlatz(x.platz, platz, a));
 }
@@ -847,10 +852,10 @@ function umzuegeMitStationen(hof: Betriebshof, bauteilId: number, belegung: Bele
   }
   if (allein.length) {
     // Wie Busse auf erreichbare Plätze; war der alte Platz schon nicht erreichbar, genügt irgendeiner
-    const alle = [...flaechen].flatMap((id) => a.flaechen.get(id)!.muster.plaetze.map((pl) => ({ ref: { art: "flaeche", id, x: pl.x, y: pl.y } as PlatzRef & { art: "flaeche" }, da: a.flaechen.get(id)!.angeschlossen[pl.gasse] })));
-    const warErreichbar = vor.flaechen.get(vorher!.id)!.angeschlossen;
+    const alle = [...flaechen].flatMap((id) => a.flaechen.get(id)!.muster.plaetze.map((pl) => ({ ref: { art: "flaeche", id, x: pl.x, y: pl.y } as PlatzRef & { art: "flaeche" }, da: platzErreichbar(a.flaechen.get(id)!, pl) })));
+    const flaecheVorher = vor.flaechen.get(vorher!.id)!;
     for (const s of allein) {
-      const muss = warErreichbar[platzAn(musterVorher, s.x, s.y)!.gasse];
+      const muss = platzErreichbar(flaecheVorher, platzAn(musterVorher, s.x, s.y)!);
       const ziel = naechster(s, alle.filter((p) => (p.da || !muss) && frei(p.ref)).map((p) => p.ref));
       if (!ziel) return null;
       besetzt.push(ziel);

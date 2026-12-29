@@ -15,9 +15,11 @@ export function reihenRichtung(r: { b: number; t: number }, aufstellung: Aufstel
 export interface FlaechenPlatz extends Rechteck {
   /** Anzeige: Reihe für Reihe ab Nordwest, ab 1 (A3d-11). */
   nr: number;
-  /** Gasse, an der die Stirnseite des Platzes liegt (Index in `gassen`), und die Seite des Platzes zur Gasse. */
+  /** Gasse, an der die Stirnseite des Platzes liegt (Index in `gassen`), und die Seite des Platzes zur Gasse. Ohne Weg hat jeder Platz seine eigene Zufahrt am Rand der Fläche, dann zählt der Index seines Platzes (A3d-28). */
   gasse: number;
   stirn: Seite;
+  /** Nur bei einer einzelnen Reihe ohne Weg: Auch über diese Stirnseite kommt ein Bus hinein (A3d-28). */
+  gegenstirn?: Seite;
 }
 
 export interface FlaechenMuster {
@@ -74,6 +76,40 @@ export function stellflaechenMuster(
   if (D - u > EPS) ungenutzt.push(rechteck(u, D - u, 0, V));
   // Die Plätze entstehen Reihe für Reihe ab Nordwest, in dieser Folge werden sie nummeriert (A3d-11)
   return { plaetze: plaetze.map((p, i) => ({ ...p, nr: i + 1 })), gassen: gassenR, ungenutzt };
+}
+
+/**
+ * Tiefen, die eine Fläche ohne Weg haben darf (A3d-28): eine Platzlänge für eine Reihe, zwei für zwei Reihen Rücken an
+ * Rücken, jeweils auf ganze Meter aufgerundet. Die Tiefe liegt quer zu den Reihen (`reihenTiefe`).
+ */
+export const tiefenOhneWeg = (platzLangM: number): [einReihig: number, zweiReihig: number] => [Math.ceil(platzLangM - EPS), Math.ceil(2 * platzLangM - EPS)];
+
+/** Ausdehnung quer zu den Reihen. */
+export const reihenTiefe = (r: { b: number; t: number }, reihen: Reihen): number => (reihen === "y" ? r.b : r.t);
+
+/** Zahl der Reihen ohne Weg, die genau in die Tiefe des Rechtecks passen, oder null, wenn die Tiefe nicht passt. */
+export function reihenOhneWeg(r: { b: number; t: number }, platzLangM: number, reihen: Reihen): 1 | 2 | null {
+  const i = tiefenOhneWeg(platzLangM).findIndex((t) => Math.abs(t - reihenTiefe(r, reihen)) < 1e-6);
+  return i < 0 ? null : i === 0 ? 1 : 2;
+}
+
+/**
+ * Muster einer Fläche ohne Weg (A3d-28): eine Reihe über die ganze Tiefe oder zwei Rücken an Rücken. Jeder Platz reicht mit
+ * seiner Stirnseite bis an den Rand, er wird dafür nur um die Rundung der Tiefe länger. Passt die Tiefe nicht, gibt es
+ * keinen Platz.
+ */
+export function musterOhneWeg(r: Rechteck, platzKurzM: number, platzLangM: number, reihen: Reihen): FlaechenMuster {
+  const anzahl = reihenOhneWeg(r, platzLangM, reihen);
+  if (!anzahl) return { plaetze: [], gassen: [], ungenutzt: [{ x: r.x, y: r.y, b: r.b, t: r.t }] };
+  const tiefeInX = reihen === "y", D = reihenTiefe(r, reihen), L = D / anzahl, V = tiefeInX ? r.t : r.b, K = platzKurzM;
+  const n = Math.floor(V / K + EPS), [vorn, hinten]: [Seite, Seite] = tiefeInX ? ["w", "o"] : ["n", "s"];
+  const rechteck = (u: number, tu: number, v: number, tv: number): Rechteck =>
+    tiefeInX ? { x: r.x + u, y: r.y + v, b: tu, t: tv } : { x: r.x + v, y: r.y + u, b: tv, t: tu };
+  const plaetze = Array.from({ length: anzahl * n }, (_, i): FlaechenPlatz => {
+    const reihe = Math.floor(i / n);
+    return { ...rechteck(reihe * L, L, (i % n) * K, K), gasse: i, stirn: reihe ? hinten : vorn, ...(anzahl === 1 ? { gegenstirn: hinten } : {}), nr: i + 1 };
+  });
+  return { plaetze, gassen: [], ungenutzt: V - n * K > EPS ? [rechteck(0, D, n * K, V - n * K)] : [] };
 }
 
 const verzeichnis = new WeakMap<FlaechenMuster, Map<string, FlaechenPlatz>>();

@@ -2,7 +2,7 @@ import type { Bus } from "../catalog/katalog";
 import { config, type BetriebshofConfig, type GrundstueckConfig } from "../config";
 import type { LonLat } from "../world/geo";
 import { enthaelt, flaecheM2, kontakt, kurzLang, ueberlappt, type Rechteck, type Seite } from "./rechteck";
-import type { Aufstellung, Reihen } from "./stellflaeche";
+import { reihenOhneWeg, type Aufstellung, type Reihen } from "./stellflaeche";
 
 /** Alle Bauteile, die ein Hof haben kann. */
 export const BAUTEIL_TYPEN = [
@@ -47,6 +47,11 @@ export interface Bauteil extends Rechteck {
   aufstellung?: Aufstellung;
   /** Nur bei der Stellplatzfläche: Breite ihrer Fahrgassen (A3d-27). Fehlt bei Flächen aus älteren Spielständen, siehe `gasseVon`. */
   gasseM?: number;
+  /**
+   * Nur bei der Stellplatzfläche ohne Weg (A3d-28): Richtung ihrer Reihen, beim Bau festgelegt. Eine oder zwei Reihen ohne
+   * Fahrgasse, nur in den Tiefen aus `tiefenOhneWeg`. Sie verschmilzt nie. Fehlt bei Flächen mit Weg.
+   */
+  ohneWeg?: Reihen;
   /** Nur bei der Stellplatzfläche: Ladestationen auf Plätzen, deren Nordwestecke in diesem Teil liegt, nach Id. Fehlt, wenn es keine gibt. */
   stationen?: Ladestation[];
   /** Nur bei der Halle: Ids ihrer Ladestationen, aufsteigend. Eingestellt wird nur die Anzahl je Verbund. Fehlt, wenn es keine gibt. */
@@ -67,7 +72,12 @@ export interface FlaechenWahl {
   aufstellung: Aufstellung;
   /** Ohne Angabe gilt die Gassenbreite neuer Flächen, auch wenn eine alte Fläche geändert wird (A3d-27). */
   gasseM?: number;
+  /** Fläche ohne Weg mit dieser Richtung der Reihen (A3d-28), meist `reihenRichtung` des gezogenen Rechtecks. Zählt nur beim Bau. */
+  ohneWeg?: Reihen;
 }
+
+/** Hat die Fläche einen Weg, oder passt ihre Tiefe genau für eine oder zwei Reihen ohne Weg (A3d-28)? */
+export const tiefePasst = (b: Pick<Bauteil, "b" | "t" | "platzLangM" | "ohneWeg">): boolean => !b.ohneWeg || reihenOhneWeg(b, b.platzLangM!, b.ohneWeg) !== null;
 
 /** Breite der Fahrgassen einer gebauten Stellplatzfläche (A3d-27). */
 export const gasseVon = (b: Bauteil, cfg: BetriebshofConfig): number => b.gasseM ?? cfg.stellflaeche.gassenbreiteAltM;
@@ -211,8 +221,8 @@ export function neuerHof(g: Grundstueck): Betriebshof {
   return { version: 2, grundstueck: g, bauteile: [], naechsteId: 1 };
 }
 
-/** "zuKleinGasse": zu klein, und mit der Fläche daneben verschmilzt das Teil nur wegen verschieden breiter Fahrgassen nicht (A3d-27). */
-export type BauFehler = "ungueltigeMasse" | "zuKlein" | "zuKleinGasse" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz" | "ladestation";
+/** "zuKleinGasse": zu klein, und mit der Fläche daneben verschmilzt das Teil nur wegen verschieden breiter Fahrgassen nicht (A3d-27). "tiefe": keine der Tiefen für eine Fläche ohne Weg (`tiefenOhneWeg`, A3d-28). */
+export type BauFehler = "ungueltigeMasse" | "zuKlein" | "zuKleinGasse" | "tiefe" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz" | "ladestation";
 
 /** Prüft, ob ein Bauteil an dieser Stelle gebaut werden darf (ohne Geld). */
 export function pruefeLage(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, ohneId?: number): BauFehler | null {
@@ -232,11 +242,11 @@ export function unterMindestmass(typ: BauteilTyp, r: Rechteck, ctx: HofKontext):
   return kurz < min.kurz - 1e-9 || lang < min.lang - 1e-9;
 }
 
-/** Schließt das Rechteck mit mindestens `verbundKontaktMinM` Kante an ein bestehendes Teil gleichen Typs an, das verschmilzt? */
+/** Schließt das Rechteck mit mindestens `verbundKontaktMinM` Kante an ein bestehendes Teil gleichen Typs an, das verschmilzt? Flächen ohne Weg tun das nie (A3d-28). */
 export function istAnbau(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, ohneId?: number): boolean {
   if (!ctx.cfg.verbundTypen.includes(typ)) return false;
   return hof.bauteile.some((b) => {
-    if (b.id === ohneId || b.typ !== typ) return false;
+    if (b.id === ohneId || b.typ !== typ || b.ohneWeg) return false;
     const k = kontakt(r, b);
     return !!k && k.bis - k.von >= ctx.cfg.verbundKontaktMinM - 1e-9;
   });
@@ -246,13 +256,15 @@ export type BauErgebnis = { ok: true; bauteil: Bauteil; kostenEur: number } | { 
 
 /** Baut ein Bauteil sofort (keine Bauzeit) und bucht die Kosten ab. */
 export function bauen(hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, flaeche?: FlaechenWahl): BauErgebnis {
-  const f = pruefeLage(hof, typ, r, ctx);
+  const ohneWeg = typ === "stellflaeche" ? flaeche?.ohneWeg : undefined;
+  const f = pruefeLage(hof, typ, r, ctx) ?? (ohneWeg && unterMindestmass(typ, r, ctx) ? "zuKlein" : ohneWeg && !tiefePasst({ ...r, platzLangM: flaeche!.platzLangM, ohneWeg }) ? "tiefe" : null);
   if (f) return { ok: false, fehler: f };
   const bauteil: Bauteil = { id: hof.naechsteId, typ, x: r.x, y: r.y, b: r.b, t: r.t };
   if (typ === "ladeplatz") bauteil.ladeleistungKw = ctx.cfg.ladeleistungKw.standard;
   if (typ === "stellflaeche") {
     Object.assign(bauteil, flaeche ?? standardFlaeche(ctx.cfg));
-    bauteil.gasseM ??= ctx.cfg.stellflaeche.gassenbreiteM;
+    if (ohneWeg) delete bauteil.gasseM;
+    else bauteil.gasseM ??= ctx.cfg.stellflaeche.gassenbreiteM;
   }
   const kostenEur = umbauEur([], [bauteil], ctx.cfg).neuEur;
   if (kasse.kontostandEur < kostenEur) return { ok: false, fehler: "geldFehlt" };
@@ -397,10 +409,10 @@ export function serialisiereHof(h: Betriebshof): string {
 
 /**
  * Teil ohne eine unbrauchbare Gassenbreite (A3d-27): Sie verhindert das Laden nicht, die Fläche gilt dann als alte. Schmaler
- * als die kleinste Zufahrt kann keine Gasse sein.
+ * als die kleinste Zufahrt kann keine Gasse sein. Eine Fläche ohne Weg hat keine Gasse.
  */
 export function ohneUngueltigeGasse(b: Bauteil): Bauteil {
-  if (!("gasseM" in b) || (b.typ === "stellflaeche" && Number.isFinite(b.gasseM) && b.gasseM! >= config.betriebshof.zufahrtMinM)) return b;
+  if (!("gasseM" in b) || (b.typ === "stellflaeche" && b.ohneWeg === undefined && Number.isFinite(b.gasseM) && b.gasseM! >= config.betriebshof.zufahrtMinM)) return b;
   const { gasseM: _, ...rest } = b;
   return rest;
 }
@@ -419,6 +431,8 @@ export function ladeHof(json: string | unknown): Betriebshof {
     if (!rechteck(b) || !BAUTEIL_TYPEN.includes(b.typ) || !zahl(b.id) || ids.has(b.id) || b.id >= o.naechsteId) throw new HofLadeFehler(`Bauteil ungültig: ${JSON.stringify(b)}`);
     if (b.typ === "stellflaeche" && (!(zahl(b.platzKurzM) && b.platzKurzM! > 0) || !(zahl(b.platzLangM) && b.platzLangM! > 0) || !(b.aufstellung === "senkrecht" || b.aufstellung === "laengs") || !(b.reihenFest === undefined || b.reihenFest === "x" || b.reihenFest === "y")))
       throw new HofLadeFehler(`Stellplatzfläche ungültig: ${JSON.stringify(b)}`);
+    // Ohne das Feld oder mit einer anderen Tiefe lägen die Plätze woanders. Wie bei `reihenFest` wird das nicht still geändert
+    if (b.typ === "stellflaeche" && b.ohneWeg !== undefined && !((b.ohneWeg === "x" || b.ohneWeg === "y") && tiefePasst(b))) throw new HofLadeFehler(`Stellplatzfläche ohne Weg ungültig: ${JSON.stringify(b)}`);
     if (BUSPLATZ.includes(b.typ) && b.ladeleistungKw !== undefined && !leistungOk(b.ladeleistungKw, config.betriebshof.ladeleistungKw)) throw new HofLadeFehler(`Ladeleistung ungültig: ${JSON.stringify(b)}`);
     ids.add(b.id);
   }
@@ -446,6 +460,7 @@ export function ladeHof(json: string | unknown): Betriebshof {
       ...(b.ladeleistungKw !== undefined && (b.typ !== "halle" || b.hallenStationen?.length) ? { ladeleistungKw: b.ladeleistungKw } : {}),
       ...(b.typ === "stellflaeche" ? { platzKurzM: b.platzKurzM, platzLangM: b.platzLangM, aufstellung: b.aufstellung } : {}),
       ...(b.gasseM !== undefined ? { gasseM: b.gasseM } : {}),
+      ...(b.typ === "stellflaeche" && b.ohneWeg ? { ohneWeg: b.ohneWeg } : {}),
       ...(b.stationen?.length ? { stationen: b.stationen.map((s) => ({ id: s.id, x: s.x, y: s.y, ladeleistungKw: s.ladeleistungKw })) } : {}),
       ...(b.hallenStationen?.length ? { hallenStationen: [...b.hallenStationen].sort((p, q) => p - q) } : {}),
       ...(b.eigenstaendig ? { eigenstaendig: true } : {}),

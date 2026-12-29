@@ -3,7 +3,7 @@ import {
   aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, loeseMerkmale, ohneStationen, ordneZu, planeAbriss, planeFlaechenAenderung, platzFrei, platzVerlust, platzVon, wendeAbrissAn, zukaufenMitBelegung,
   type Belegung, type Geloest, type PlatzRef, type Schutz, type SchutzMitZerfall,
 } from "./plaetze";
-import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse } from "../depot/analyse";
+import { analysiereHof, platzErreichbar, teilabrissLaesstMindestmass, type HofAnalyse } from "../depot/analyse";
 import {
   abreissen, baueLadestation, baueLadestationAus, flaechenTeilAn, hatStation, ladeHof, ohneUngueltigeGasse, pruefeWachstum, setzeLadeleistung, umbauEur, type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type FlaechenWahl, type HofKontext, type Kasse, type Ladestation, type StationsOrt, type ZukaufFehler,
 } from "../depot/hof";
@@ -328,9 +328,11 @@ export function planKaufeZu(plan: HofPlan, k: PlanKontext, s: Seite, m: number):
 /** Platzgröße oder Aufstellung ändern, kostenlos. Vor weniger Plätzen warnt der Editor mit `planeFlaechenAenderung(plan.hof, …)`. */
 export function planAendereFlaeche(
   plan: HofPlan, k: PlanKontext, id: number, wahl: FlaechenWahl,
-): ({ ok: true } & SchrittFolgen) | { ok: false; fehler: "unbekannt" | "belegterPlatz" | "ladestation" | "keinPlatz" | "zuKlein" } {
+): ({ ok: true } & SchrittFolgen) | { ok: false; fehler: "unbekannt" | "belegterPlatz" | "ladestation" | "keinPlatz" | "zuKlein" } | { ok: false; fehler: "tiefe"; tiefen: [number, number] } {
   const folge = planeFlaechenAenderung(plan.hof, id, wahl, k.ctx);
   if (!folge) return { ok: false, fehler: "unbekannt" };
+  // Diese Größe passt hier nie, mit oder ohne Busse
+  if (folge.tiefen) return { ok: false, fehler: "tiefe", tiefen: folge.tiefen };
   return schritt(plan, k.ctx.cfg, (davor) => {
     const belegt = geplanteBelegung(plan, k);
     // Der Grund "Bus oder Ladestation verlöre den Platz" geht vor
@@ -409,9 +411,10 @@ export function ausgebauteStationen(plan: HofPlan, gebaut: Betriebshof, a: HofAn
 
 /**
  * Plant eine Ladestation am Stellplatz oder an einem Platz einer Fläche (A3d-25). War dort der Ausbau einer gekauften
- * geplant, bleibt sie mit ihrer Leistung einfach drin, das kostet nichts.
+ * geplant, bleibt sie mit ihrer Leistung einfach drin, das kostet nichts. Auf einer Fläche ohne Weg bekommt ein nicht
+ * erreichbarer Platz keine neue Station (A3d-28).
  */
-export function planBaueLadestation(plan: HofPlan, k: PlanKontext, ort: StationsOrt): { ok: true; kostenEur: number } | { ok: false; fehler: "unbekannt" | "vorhanden" } {
+export function planBaueLadestation(plan: HofPlan, k: PlanKontext, ort: StationsOrt): { ok: true; kostenEur: number } | { ok: false; fehler: "unbekannt" | "vorhanden" | "nichtErreichbar" } {
   return schritt(plan, k.ctx.cfg, () => {
     let alt: { kw?: number; id?: number } | null = null, ziel = ort;
     if (typeof ort === "number") {
@@ -419,9 +422,10 @@ export function planBaueLadestation(plan: HofPlan, k: PlanKontext, ort: Stations
       if (b) alt = { kw: b.ladeleistungKw };
     } else {
       const a = analysiereHof(plan.hof, k.ctx), teil = flaechenTeilAn(plan.hof, ort.x, ort.y);
-      const platz = teil && platzAn(a.flaechen.get(a.verbundVon.get(teil.id)!.id)!.muster, ort.x, ort.y);
+      const fl = teil && a.flaechen.get(a.verbundVon.get(teil.id)!.id)!, platz = fl && platzAn(fl.muster, ort.x, ort.y);
       if (!platz) return { ok: false, fehler: "unbekannt" };
       const war = ausgebauteStationen(plan, k.gebaut, a).find((x) => x.platz === platz);
+      if (!war && fl.ohneWeg && !platzErreichbar(fl, platz) && !fl.stationen.has(platz.nr)) return { ok: false, fehler: "nichtErreichbar" };
       if (war) alt = { kw: war.station.ladeleistungKw, id: war.station.id };
       ziel = war?.station ?? { x: platz.x, y: platz.y };
     }
