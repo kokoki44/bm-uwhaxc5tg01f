@@ -6,6 +6,7 @@ import { neuesPersonal, type Personal } from "../personal/personal";
 import { neuerZufall, type Zufall } from "./zufall";
 import type { CivilMs } from "../calendar/civil";
 import type { Betriebshof } from "../depot/hof";
+import type { HofPlan } from "../fleet/plan";
 import type { TextKey } from "../i18n";
 import { startFreischaltung, type Freischaltungen } from "../world/unlock";
 import type { World } from "../world/world";
@@ -52,6 +53,8 @@ export interface SpielZustand {
   freischaltungen: Freischaltungen;
   /** Erster Betriebshof, sobald ein Grundstück gekauft ist. */
   betriebshof: Betriebshof | null;
+  /** Noch nicht gekaufter Plan zum Betriebshof (A3d-24). */
+  hofplan?: HofPlan;
   /** Bis zu diesem Zeitpunkt sind die Ereignisse der Spielzeit (Wochenwechsel, Monatsende) abgearbeitet. */
   zeit: CivilMs;
   /** Zufall mit festem Startwert je Spielstand. */

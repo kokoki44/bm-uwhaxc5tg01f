@@ -1,5 +1,6 @@
 import { config } from "../config";
 import { ladeHof, serialisiereHof } from "../depot/hof";
+import { ladePlan, planLeer, serialisierePlan, type HofPlan } from "../fleet/plan";
 import { ladeFuhrpark, serialisiereFuhrpark } from "../fleet/speichern";
 import { ladeNetz } from "../linien/speichern";
 import { neuesNetz, type Netz } from "../linien/typen";
@@ -21,6 +22,8 @@ export interface SpielstandDaten {
   gemeinde: SpielZustand["gemeinde"];
   freischaltungen: SpielZustand["freischaltungen"];
   betriebshof: string | null;
+  /** Offener Plan zum Betriebshof (A3d-24); fehlt in älteren Ständen und wenn nichts geplant ist. */
+  hofplan?: string;
   zeit: number;
   zufall: number;
   fuhrpark: string;
@@ -33,6 +36,9 @@ export interface SpielstandDaten {
 
 export class SpielstandFehler extends Error {}
 
+/** Was beim Laden wegfiel, ohne dass der Stand deshalb unladbar ist: ein beschädigter oder nicht passender Plan. */
+export type LadeHinweis = "planVerworfen";
+
 export function spielstandDaten(s: SpielZustand): SpielstandDaten {
   return {
     firma: { ...s.firma },
@@ -41,6 +47,7 @@ export function spielstandDaten(s: SpielZustand): SpielstandDaten {
     gemeinde: structuredClone(s.gemeinde),
     freischaltungen: structuredClone(s.freischaltungen),
     betriebshof: s.betriebshof ? serialisiereHof(s.betriebshof) : null,
+    ...(s.betriebshof && s.hofplan && (s.hofplan.schritte.length || !planLeer(s.hofplan, s.betriebshof)) ? { hofplan: serialisierePlan(s.hofplan) } : {}),
     zeit: s.zeit,
     zufall: s.zufall.zustand,
     fuhrpark: serialisiereFuhrpark(s.fuhrpark),
@@ -64,21 +71,35 @@ export function migriere(version: number, p: SpielstandDaten): SpielstandDaten {
 
 const zahl = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** Lädt einen Spielstand. Mit `modellIds` muss jedes Modell des Fuhrparks im Katalog vorkommen. Wirft SpielstandFehler. */
-export function ladeSpielstand(rec: SaveRecord, modellIds?: ReadonlySet<string>): SpielZustand {
+/**
+ * Lädt einen Spielstand. Mit `modellIds` muss jedes Modell des Fuhrparks im Katalog vorkommen. Wirft SpielstandFehler. Was
+ * ohne diesen Fehler wegfiel, steht danach in `hinweise`.
+ */
+export function ladeSpielstand(rec: SaveRecord, modellIds?: ReadonlySet<string>, hinweise: LadeHinweis[] = []): SpielZustand {
   try {
     const p = migriere(rec.version, rec.payload as SpielstandDaten);
     if (!p?.firma || typeof p.firma.name !== "string" || typeof p.firma.farbe !== "string") throw new SpielstandFehler("Firma fehlt");
     if (![p.kontostandEur, p.startZeit, p.zeit, p.zufall].every(zahl)) throw new SpielstandFehler("Zahlen fehlen");
     if (!p.gemeinde?.name || !p.gemeinde.quelle || !p.freischaltungen?.gebiete) throw new SpielstandFehler("Gemeinde fehlt");
     const fuhrpark = ladeFuhrpark(p.fuhrpark, modellIds);
+    const betriebshof = p.betriebshof ? ladeHof(p.betriebshof) : null;
+    let hofplan: HofPlan | null = null;
+    if (p.hofplan !== undefined) {
+      try {
+        if (betriebshof) hofplan = ladePlan(p.hofplan, betriebshof);
+      } catch {
+        // Ein Plan ist noch nichts Gekauftes: Er fällt weg, das Spiel geht weiter
+      }
+      if (!hofplan) hinweise.push("planVerworfen");
+    }
     return {
       firma: { name: p.firma.name, farbe: p.firma.farbe },
       kontostandEur: p.kontostandEur,
       startZeit: p.startZeit,
       gemeinde: structuredClone(p.gemeinde),
       freischaltungen: structuredClone(p.freischaltungen),
-      betriebshof: p.betriebshof ? ladeHof(p.betriebshof) : null,
+      betriebshof,
+      ...(hofplan ? { hofplan } : {}),
       zeit: p.zeit,
       zufall: { zustand: p.zufall >>> 0 },
       fuhrpark,

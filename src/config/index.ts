@@ -304,6 +304,8 @@ export interface BetriebshofConfig {
   zufahrtMinM: number;
   gegenverkehrAbM: number;
   gebaeudeKontaktMinM: number;
+  /** Planen im Editor: so viele Schritte lassen sich höchstens zurücknehmen, sie stehen mit im Spielstand (A3d-24). */
+  planSchritteMax: number;
   /** Einzelner Stellplatz: größte Lücke zu Fahrweg oder Tor, bis zu der er sich unter dem Zeiger bündig anlegt (A3d-21). */
   stellplatzEinrastenM: number;
   /** Bauteil-Verbund: gemeinsame Kante, ab der zwei Rechtecke gleichen Typs ein Bauteil werden (Konzept: 1 m, A3d-1). */
@@ -390,6 +392,7 @@ export function validateConfig(c: unknown): Config {
   if (Math.min(...b.raster) !== 1) bad("betriebshof.raster: kleinste Rastergröße 1 m");
   if (!(b.hofGeschwindigkeitKmh > 0) || !(b.abrissErstattung >= 0 && b.abrissErstattung <= 1)) bad("betriebshof");
   if (!(b.wendeflaecheMinM > 0)) bad("betriebshof.wendeflaecheMinM");
+  if (!Number.isInteger(b.planSchritteMax) || b.planSchritteMax < 1) bad("betriebshof.planSchritteMax");
   if (!(b.stellplatzEinrastenM >= 0)) bad("betriebshof.stellplatzEinrastenM");
   if (!(b.verbundKontaktMinM > 0) || !Array.isArray(b.verbundTypen) || b.verbundTypen.some((x) => ["tor", "fahrweg", "stellplatz", "ladeplatz"].includes(x))) bad("betriebshof.verbund");
   const sf = b.stellflaeche;

@@ -138,6 +138,7 @@
     "waschDurchsatzProStunde": 10,
     "betankungMin": 8,
     "abrissErstattung": 0.5,
+    "planSchritteMax": 200,
     "ladeleistungKw": { "min": 22, "max": 450, "standard": 150 },
     "lagereinheitenProM2": 1,
     "pausenraumGrundM2": 6,
