@@ -304,6 +304,8 @@ export interface BetriebshofConfig {
   zufahrtMinM: number;
   gegenverkehrAbM: number;
   gebaeudeKontaktMinM: number;
+  /** Einzelner Stellplatz: größte Lücke zu Fahrweg oder Tor, bis zu der er sich unter dem Zeiger bündig anlegt (A3d-21). */
+  stellplatzEinrastenM: number;
   /** Bauteil-Verbund: gemeinsame Kante, ab der zwei Rechtecke gleichen Typs ein Bauteil werden (Konzept: 1 m, A3d-1). */
   verbundKontaktMinM: number;
   /** Typen, die zu einem Verbund verschmelzen (A3d-2). Stellplatz, Ladeplatz, Tor und Fahrweg verschmelzen nie. */
@@ -388,6 +390,7 @@ export function validateConfig(c: unknown): Config {
   if (Math.min(...b.raster) !== 1) bad("betriebshof.raster: kleinste Rastergröße 1 m");
   if (!(b.hofGeschwindigkeitKmh > 0) || !(b.abrissErstattung >= 0 && b.abrissErstattung <= 1)) bad("betriebshof");
   if (!(b.wendeflaecheMinM > 0)) bad("betriebshof.wendeflaecheMinM");
+  if (!(b.stellplatzEinrastenM >= 0)) bad("betriebshof.stellplatzEinrastenM");
   if (!(b.verbundKontaktMinM > 0) || !Array.isArray(b.verbundTypen) || b.verbundTypen.some((x) => ["tor", "fahrweg", "stellplatz", "ladeplatz"].includes(x))) bad("betriebshof.verbund");
   const sf = b.stellflaeche;
   if (!sf || !(sf.gassenbreiteM > 0) || !(sf.standardBus?.laengeM > 0) || !(sf.standardBus?.breiteM > 0)) bad("betriebshof.stellflaeche");

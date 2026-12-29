@@ -48,16 +48,44 @@ function ausgerichtet(hof: Betriebshof, nordSued: Rechteck, westOst: Rechteck, p
   return { platz, amFahrweg: amFahrweg(hof, platz) };
 }
 
-/** Platz mittig unter dem Punkt (Mauszeiger), die Nordwestecke auf das Raster gerundet. */
+/**
+ * Eingerastete Lage (A3d-21): mit der kurzen Seite bündig an der Kante von Fahrweg oder Tor, längs der Kante wie die
+ * freie Lage auf dem Raster. Eine Kante zählt, wenn der Zeiger auf ihrer Außenseite steht und der Platz mittig unter
+ * ihm höchstens die Schwelle entfernt wäre oder sie überlappt. Es gilt die Kante, die dem Zeiger am nächsten ist und an
+ * der der Platz ganz anliegt und gebaut werden darf; bei Gleichstand Nord-Süd, dann die nördliche oder westliche.
+ */
+function eingerastet(hof: Betriebshof, nordSued: Rechteck, westOst: Rechteck, [px, py]: readonly [number, number], lang: number, ctx: HofKontext): Rechteck | null {
+  const kanten: { abstand: number; rang: number; platz: Rechteck }[] = [];
+  for (const b of hof.bauteile) {
+    if (!BEFAHRBAR.includes(b.typ)) continue;
+    kanten.push(
+      { abstand: py - (b.y + b.t), rang: 0, platz: { ...nordSued, y: b.y + b.t } },
+      { abstand: b.y - py, rang: 1, platz: { ...nordSued, y: b.y - lang } },
+      { abstand: px - (b.x + b.b), rang: 2, platz: { ...westOst, x: b.x + b.b } },
+      { abstand: b.x - px, rang: 3, platz: { ...westOst, x: b.x - lang } },
+    );
+  }
+  const reichweite = lang / 2 + ctx.cfg.stellplatzEinrastenM + 1e-9;
+  return (
+    kanten
+      .filter((k) => k.abstand >= 0 && k.abstand <= reichweite)
+      .sort((a, b) => (Math.abs(a.abstand - b.abstand) > 1e-9 ? a.abstand - b.abstand : a.rang - b.rang))
+      .find((k) => amFahrweg(hof, k.platz) && pruefeLage(hof, "stellplatz", k.platz, ctx) === null)?.platz ?? null
+  );
+}
+
+/** Platz mittig unter dem Punkt (Mauszeiger): am Fahrweg eingerastet, sonst frei mit der Nordwestecke auf dem Raster. */
 export function platzUmPunkt(hof: Betriebshof, punkt: readonly [number, number], m: PlatzMass, raster: number, ctx: HofKontext): PlatzLage {
   const um = (b: number, t: number): Rechteck => {
     const [x, y] = [punkt[0] - b / 2, punkt[1] - t / 2].map((v) => Math.round(v / raster) * raster);
     return { x, y, b, t };
   };
-  return ausgerichtet(hof, um(m.kurz, m.lang), um(m.lang, m.kurz), punkt, ctx);
+  const nordSued = um(m.kurz, m.lang), westOst = um(m.lang, m.kurz);
+  const platz = eingerastet(hof, nordSued, westOst, punkt, m.lang, ctx);
+  return platz ? { platz, amFahrweg: true } : ausgerichtet(hof, nordSued, westOst, punkt, ctx);
 }
 
-/** Platz mit dieser Nordwestecke (Eingabefelder). Der nächste Fahrweg zählt ab der Mitte des Quadrats an der Ecke, das beide Ausrichtungen belegen. */
+/** Platz mit genau dieser Nordwestecke (Eingabefelder), ohne Einrasten. Der nächste Fahrweg zählt ab der Mitte des Quadrats an der Ecke, das beide Ausrichtungen belegen. */
 export function platzAbEcke(hof: Betriebshof, [x, y]: readonly [number, number], m: PlatzMass, ctx: HofKontext): PlatzLage {
   return ausgerichtet(hof, { x, y, b: m.kurz, t: m.lang }, { x, y, b: m.lang, t: m.kurz }, [x + m.kurz / 2, y + m.kurz / 2], ctx);
 }

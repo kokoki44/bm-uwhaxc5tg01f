@@ -191,11 +191,11 @@ test("Einzelner Stellplatz: feste Größe wählen, per Klick setzen, Ausrichtung
   await expect(page.getByTestId("editor-fehler")).toHaveCount(0);
 
   // Hier erreicht ihn kein Bus: Hinweis vor dem Klick, der Rahmen bleibt normal
-  await maus(38, 7.6);
+  await maus(38, 42);
   await expect(kosten).toContainText("⚠ Ein Bus erreicht diesen Platz nicht. Eine Stirnseite muss ganz an Fahrweg oder Tor grenzen.");
   await expect(vorschau).not.toHaveAttribute("fill", "url(#schraffur)");
   // Ungültige Lage: roter, schraffierter Rahmen und Grund
-  await maus(38, 4);
+  await maus(38, 2);
   await expect(kosten).toContainText("⚠ Das Bauteil muss ganz auf dem Grundstück liegen.");
   await expect(vorschau).toHaveAttribute("fill", "url(#schraffur)");
   await maus(35, 8.5);
@@ -232,6 +232,13 @@ test("Einzelner Stellplatz: feste Größe wählen, per Klick setzen, Ausrichtung
   await expect(page.getByTestId("editor-auswahl")).toContainText("15 × 4 m");
   await expect(vorschau).toHaveCount(0);
   await expect(plaetze).toHaveCount(10);
+  // Einrasten: 2 m Lücke zum Fahrweg, der Platz legt sich an, und der Klick baut genau die gezeigte Lage
+  await maus(37, 54);
+  expect(await mass()).toEqual([32, 52, 14, 4]);
+  await maus(37, 54, true);
+  await expect(plaetze).toHaveCount(11);
+  await expect(page.getByTestId("editor-auswahl")).toContainText("Lage x 32 m, y 52 m, Größe 14 × 4 m");
+  await expect(page.getByTestId("editor-fehler")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("stellplatz.png") });
   expect(fehler).toEqual([]);
 });
