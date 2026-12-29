@@ -5,7 +5,7 @@ import { abreissen, bauen, ladeHof, laengsterBus, neuerHof, serialisiereHof, typ
 import type { Rechteck } from "../src/depot/rechteck";
 import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, alleBusseHabenPlatz, baueMitBelegung, planeAbriss, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, planeAbriss, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -342,6 +342,109 @@ describe("Fehler 1: Gasse endet an der Fuge zweier aneinanderstoßender Fahrwege
       expect(schuetzeNachLaden(x, belegt, ctx)).toEqual([]);
       expect(x).toEqual(vorher);
     }
+  });
+});
+
+describe("Fehler 2: Teilabriss, Busse auf dem Rest rücken auf den nächsten freien Platz (A3d-13)", () => {
+  /** Flächen 30 × 40 nebeneinander ab x 20, Fahrweg im Westen und Süden: verschmolzen Plätze alle 3,45 m bei y 0 und 17. */
+  function reihe(anzahl = 2) {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 40, b: 196, t: 7 });
+    baue(h, k, "fahrweg", { x: 16, y: 0, b: 4, t: 40 });
+    const teile = Array.from({ length: anzahl }, (_, i) => baue(h, k, "stellflaeche", { x: 20 + 30 * i, y: 0, b: 30, t: 40 }, SOLO_PLATZ));
+    expect(analysiereHof(h, ctx).verbundVon.get(teile[0].id)!.teile).toHaveLength(anzahl);
+    return { h, k, teile };
+  }
+  const xVon = (spalte: number) => 20 + 3.45 * spalte;
+  /** Plätze des Verbunds, die ganz zwischen x = von und x = bis liegen, erst die Nordreihe, dann die Südreihe. */
+  const plaetzeZwischen = (von: number, bis: number) =>
+    [0, 17].flatMap((y) => Array.from({ length: 26 }, (_, i) => xVon(i)).filter((x) => x >= von && x + 3.45 <= bis).map((x) => [x, y] as const));
+  /** Hof und Belegung nach dem Abriss, wie im Editor. */
+  function nachAbriss(h: Betriebshof, id: number, belegt: Belegung[]) {
+    const plan = planeAbriss(h, id, belegt, ctx);
+    if (!plan) return null;
+    const danach: Betriebshof = { ...h, bauteile: h.bauteile.filter((b) => b.id !== id) };
+    trenneTeile(danach, plan.getrennt);
+    const neu = belegt.map((b) => ({ ...b, platz: plan.umzug.get(b.busId) ?? b.platz }));
+    expect(alleBusseHabenPlatz(danach, analysiereHof(danach, ctx), neu, cfg)).toBe(true);
+    expect(new Set(neu.map((b) => JSON.stringify(b.platz))).size).toBe(belegt.length);
+    return { plan, neu };
+  }
+
+  it("Bus ganz auf dem Rest: Abriss erlaubt, der Bus rückt auf den nächsten freien Platz", () => {
+    const { h, teile: [a, c] } = reihe();
+    const e = nachAbriss(h, a.id, [bus(1, xVon(9), 0, a.id)])!; // x 51,05
+    expect(e.plan.umzug.get(1)).toEqual({ art: "flaeche", id: c.id, x: 50, y: 0 });
+    expect(e.plan.getrennt).toEqual([]);
+    expect(anzahlUmgesetzt(e.plan.umzug, [bus(1, xVon(9), 0, a.id)])).toBe(1);
+    // auch in die andere Richtung: jeder der 16 Plätze ganz auf A
+    const aufA = plaetzeZwischen(20, 50);
+    expect(aufA).toHaveLength(16);
+    for (const [x, y] of aufA) expect(abrissErlaubt(h, c.id, [bus(1, x, y, a.id)], ctx), `${x}, ${y}`).toBe(true);
+  });
+
+  it("11 Busse auf dem Rest finden alle einen Platz, für 12 reicht er nicht", () => {
+    const { h, teile: [a] } = reihe();
+    const belegt = plaetzeZwischen(50, 80).map(([x, y], i) => bus(i + 1, x, y, a.id));
+    expect(nachAbriss(h, a.id, belegt.slice(0, 11))).not.toBeNull();
+    expect(planeAbriss(h, a.id, belegt.slice(0, 12), ctx)).toBeNull();
+  });
+
+  it("Bus über der Fuge oder auf dem abgerissenen Teil: gesperrt, obwohl auf dem Rest Plätze frei sind", () => {
+    const { h, teile: [a, c] } = reihe();
+    const ueberFuge = [bus(1, xVon(8), 0, a.id)]; // x 47,6 bis 51,05
+    expect(abrissErlaubt(h, a.id, ueberFuge, ctx)).toBe(false);
+    expect(abrissErlaubt(h, c.id, ueberFuge, ctx)).toBe(false);
+    expect(abrissErlaubt(h, c.id, [bus(1, xVon(12), 17, a.id)], ctx)).toBe(false);
+  });
+
+  it("ein Bus mit deckungsgleichem Platz bleibt stehen und wird nicht verdrängt, egal welche Nummer er hat", () => {
+    const { h, teile: [a, c] } = reihe();
+    // A allein hat Plätze bei (20, 3,45 × n). Bus 2 steht auf (20, 0) und bleibt; Bus 1 auf (23,45, 0) käme sonst dorthin
+    const belegt = [bus(1, xVon(1), 0, a.id), bus(2, 20, 0, a.id)];
+    const e = nachAbriss(h, c.id, belegt)!;
+    expect(e.plan.umzug.has(2)).toBe(false);
+    expect(e.plan.umzug.get(1)).toMatchObject({ x: 20, y: 3.45 });
+    expect(anzahlUmgesetzt(e.plan.umzug, belegt)).toBe(1);
+  });
+
+  it("die Reihenfolge der Belegung ändert das Ergebnis nicht", () => {
+    const { h, teile: [a] } = reihe();
+    const belegt = plaetzeZwischen(50, 80).slice(0, 11).map(([x, y], i) => bus(i + 1, x, y, a.id));
+    const sortiert = (m: Map<number, unknown>) => [...m].sort(([p], [q]) => p - q);
+    expect(sortiert(planeAbriss(h, a.id, [...belegt].reverse(), ctx)!.umzug)).toEqual(sortiert(planeAbriss(h, a.id, belegt, ctx)!.umzug));
+  });
+
+  it("der Rest zerfällt in zwei Flächen: alle 22 Plätze lassen sich füllen, 23 Busse nicht", () => {
+    const { h, teile: [a, m, c] } = reihe(3);
+    const aufA = plaetzeZwischen(20, 50), aufC = plaetzeZwischen(80, 110);
+    expect([aufA.length, aufC.length]).toEqual([16, 16]);
+    // 16 Busse auf A, 6 auf C: Fünf Busse müssen von A nach C wechseln, erst dann passen alle
+    const belegt = [...aufA, ...aufC.slice(0, 7)].map(([x, y], i) => bus(i + 1, x, y, a.id));
+    const e = nachAbriss(h, m.id, belegt.slice(0, 22))!;
+    const je = (id: number) => e.neu.filter((b) => b.platz.id === id).length;
+    expect([je(a.id), je(c.id)]).toEqual([11, 11]);
+    expect(planeAbriss(h, m.id, belegt, ctx)).toBeNull();
+  });
+
+  it("ein Bus, der auf keinen Platz des Rests passt, sperrt den Abriss", () => {
+    const { h, teile: [a] } = reihe();
+    const gelenk: Belegung = { ...bus(1, xVon(10), 0, a.id), mass: { laengeM: 18.1, breiteM: 2.55, bauart: "Gelenk" } };
+    expect(planeAbriss(h, a.id, [gelenk], ctx)).toBeNull();
+  });
+
+  it("Meldung: nur Busse mit neuer Lage zählen; Einzahl und Mehrzahl", () => {
+    // B3: Der Bezug wechselt auf B, der Bus bleibt stehen
+    const { h, a } = stapel(true);
+    const steht = [bus(1, 12, 27, a.id)];
+    const umzug = planeAbriss(h, a.id, steht, ctx)!.umzug;
+    expect(umzug.size).toBe(1);
+    expect(anzahlUmgesetzt(umzug, steht)).toBe(0);
+    // Halle: Dort hat ein Bus keinen festen Platz, nur das Teil wechselt (A3d-18)
+    expect(anzahlUmgesetzt(new Map([[1, { art: "halle", id: 2 }]]), [{ busId: 1, platz: { art: "halle", id: 1 }, mass: SOLO }])).toBe(0);
+    expect(t("editor.umgesetztEins")).toBe("1 Bus wurde auf einen anderen Platz umgesetzt.");
+    expect(t("editor.umgesetzt", { n: 3 })).toBe("3 Busse wurden auf andere Plätze umgesetzt.");
   });
 });
 

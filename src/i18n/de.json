@@ -269,6 +269,8 @@
   "editor.ladeleistungFehler": "Ladeleistung bitte zwischen {min} und {max} kW.",
   "editor.abreissen": "Abreißen (Erstattung {erstattung})",
   "editor.abgerissen": "{name} abgerissen, Erstattung {erstattung}.",
+  "editor.umgesetzt": "{n} Busse wurden auf andere Plätze umgesetzt.",
+  "editor.umgesetztEins": "1 Bus wurde auf einen anderen Platz umgesetzt.",
   "bauteil.stellflaeche": "Stellplatzfläche",
   "kap.stellflaeche": "{n} Plätze zu {kurz} × {lang} m, Busse {aufstellung}",
   "aufstellung.senkrecht": "senkrecht zur langen Seite",

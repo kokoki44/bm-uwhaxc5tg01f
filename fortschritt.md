@@ -243,6 +243,7 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Regressionstest:
 2. Fehler 1: Eine Gasse, die an der Fuge zweier aneinanderstoßender Fahrwege endet, ist angeschlossen (A3d-10, A3d-16), Wege und Wendewarnung kennen beide Fahrwege. Vorher waren es im gemeldeten Fall 0 statt 11 Plätze. Der Schutz belegter Plätze läuft auch nach dem Laden, weil alte Flächen dadurch neu verschmelzen können.
 3. Fahrwegfuge (aus Etappe 2): Ein Fahrweg oder Tor, das an der Fuge zweier aneinanderstoßender Fahrflächen endet, ist verbunden (A2-35). Nach Kokos Entscheidung "Fuge zählt immer" hat der Regressionstest zum schmalen Durchgang in `tests/betriebshof.test.ts` einen neuen Aufbau mit gleich strengen Erwartungen, der alte Aufbau ist ein eigener Test mit dem kürzeren Weg (64,5 m statt über 120 m).
 4. Platznummern laufen Reihe für Reihe (A3d-11, V1). Vorher sprangen sie über die Gasse, wenn die Reihen von Nord nach Süd laufen. In alten Spielständen bleibt jeder Bus stehen, nur die angezeigte Nummer kann sich ändern.
+5. Fehler 2: Beim Teilabriss einer Stellplatzfläche rücken Busse, die ganz auf dem Rest stehen, auf den nächsten freien Platz, mit Meldung (A3d-13). Vorher war der Abriss meist gesperrt, weil das Muster auf dem Rest neu beginnt.
 
 ## Merkposten für spätere Etappen
 

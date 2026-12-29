@@ -6,7 +6,7 @@ import {
 } from "../depot/hof";
 import { kontakt, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { aendereFlaeche, baueMitBelegung, planeAbriss, trenneTeile, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, planeAbriss, trenneTeile, type Belegung, type PlatzRef } from "../fleet/plaetze";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung } from "../depot/stellflaeche";
 import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
@@ -364,7 +364,8 @@ export function oeffneEditor(k: EditorKontext): void {
     const abriss = h("button", { type: "button", "data-testid": "auswahl-abreissen", text: t("editor.abreissen", { erstattung: euro(erstattung) }) });
     abriss.addEventListener("click", () => {
       // Ein Bauteil, ohne das ein Bus keinen gültigen Platz mehr hätte, bleibt stehen (Annahme A3-22)
-      const plan = planeAbriss(hof, b.id, k.belegung?.() ?? [], k.ctx);
+      const belegt = k.belegung?.() ?? [];
+      const plan = planeAbriss(hof, b.id, belegt, k.ctx);
       if (!plan) {
         melde(t("editor.abrissBelegt", { name: bezeichnung(b) }));
         return;
@@ -374,7 +375,8 @@ export function oeffneEditor(k: EditorKontext): void {
         melde(t("editor.abrissZuKlein", { name: bezeichnung(b) }));
         return;
       }
-      // Busse im abgerissenen Hallenteil wechseln in ein verbleibendes Teil desselben Verbunds (A3d-18)
+      // Busse im abgerissenen Hallenteil wechseln in ein verbleibendes Teil desselben Verbunds (A3d-18), Busse auf dem
+      // Rest einer Stellplatzfläche rücken auf den nächsten freien Platz (A3d-13)
       for (const [busId, platz] of plan.umzug) {
         const bus = k.spiel.fuhrpark.busse.find((x) => x.id === busId);
         if (bus) bus.platz = platz;
@@ -382,8 +384,11 @@ export function oeffneEditor(k: EditorKontext): void {
       // Flächen, die durch den Abriss verschmelzen und belegte Plätze verschieben würden, bleiben getrennt (A3d-17)
       trenneTeile(hof, plan.getrennt);
       const e = abreissen(hof, k.spiel, b.id, cfg);
-      const text = t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e ?? 0) });
-      melde(plan.getrennt.length ? `${text} ${t("editor.nichtVerschmolzen.belegt")}` : text, true);
+      const texte = [t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e ?? 0) })];
+      const n = anzahlUmgesetzt(plan.umzug, belegt);
+      if (n) texte.push(n === 1 ? t("editor.umgesetztEins") : t("editor.umgesetzt", { n }));
+      if (plan.getrennt.length) texte.push(t("editor.nichtVerschmolzen.belegt"));
+      melde(texte.join(" "), true);
       ausgewaehlt = null;
       aenderung();
     });

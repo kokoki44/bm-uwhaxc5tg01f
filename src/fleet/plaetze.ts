@@ -5,7 +5,7 @@ import {
   type HofKontext, type Kasse,
 } from "../depot/hof";
 import type { Rechteck } from "../depot/rechteck";
-import { SEITEN, seitenTiefe } from "../depot/rechteck";
+import { SEITEN, seitenTiefe, ueberlappt } from "../depot/rechteck";
 
 /**
  * Platz eines Busses im Betriebshof: ein Stellplatz (ein Bus) oder ein Platz in einer Halle. In der Halle ist `id` ein
@@ -256,7 +256,11 @@ export function alleBusseHabenPlatz(hof: Betriebshof, a: HofAnalyse, belegung: B
  * mit der kleinsten Bauteil-Id, dessen Verbund nach dem Abriss für alle seine Busse einschließlich dieses Busses reicht.
  * Stellplatzfläche (A3d-11, A3d-13): Ein Bus auf dem bisherigen Verbund behält seine Lage; sein Bezug wechselt, wenn
  * nötig, auf das verbleibende Teil mit der kleinsten Id, auf dessen Verbund es den Platz an derselben Stelle gibt
- * (Regression Prüfung 3d, B3). Liefert die neuen Plätze je Bus, oder null, wenn ein Bus keinen Platz fände.
+ * (Regression Prüfung 3d, B3). Danach rücken die übrigen Busse, deren Platz das abgerissene Teil nicht überlappt, auf
+ * den nächsten freien Platz der verbleibenden Teile (Abstand der Nordwestecken, dann kleinere Fläche und Nummer). Alle
+ * Plätze des bisherigen Verbunds sind gleich groß, deshalb reicht es, die Busse der Reihe nach zu verteilen: Es bleibt
+ * nur dann einer übrig, wenn es zu wenige Plätze gibt. Ein Bus auf dem abgerissenen Teil sperrt den Abriss. Liefert die
+ * neuen Plätze je Bus, oder null, wenn ein Bus keinen Platz fände.
  */
 export function umzuegeBeimAbriss(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): Map<number, PlatzRef> | null {
   const umzug = new Map<number, PlatzRef>();
@@ -270,6 +274,7 @@ export function umzuegeBeimAbriss(hof: Betriebshof, bauteilId: number, belegung:
   const a = analysiereHof(probe, ctx);
   const rest = (vorher?.teile ?? []).filter((id) => id !== bauteilId);
   const aktuell = belegung.map((b) => ({ ...b }));
+  const rueckt: { busId: number; mass: BusMass; x: number; y: number }[] = [];
   for (const b of betroffen) {
     const alt = b.platz;
     const ref = (id: number): PlatzRef => (alt.art === "flaeche" ? { art: "flaeche", id, x: alt.x, y: alt.y } : { art: "halle", id });
@@ -279,11 +284,45 @@ export function umzuegeBeimAbriss(hof: Betriebshof, bauteilId: number, belegung:
       const versuch = aktuell.map((x) => (x.busId === b.busId ? { ...x, platz: ref(id) } : x));
       return platzFrei(probe, a, versuch, b.mass, ref(id), ctx.cfg, b.busId);
     });
-    if (ziel === undefined) return null;
+    if (ziel === undefined) {
+      if (alt.art !== "flaeche") return null;
+      rueckt.push({ busId: b.busId, mass: b.mass, x: alt.x, y: alt.y });
+      continue;
+    }
     aktuell.find((x) => x.busId === b.busId)!.platz = ref(ziel);
     if (ziel !== alt.id) umzug.set(b.busId, ref(ziel));
   }
+  if (!rueckt.length) return umzug;
+  // Erst jetzt, damit kein Bus mit deckungsgleichem Platz verdrängt wird
+  const abriss = hof.bauteile.find((x) => x.id === bauteilId)!;
+  const plaetzeVorher = vor.flaechen.get(vorher!.id)!.muster.plaetze;
+  const flaechen = new Set(rest.map((id) => a.verbundVon.get(id)!.id));
+  for (const b of rueckt) {
+    const alt = plaetzeVorher.find((pl) => Math.abs(pl.x - b.x) < 1e-6 && Math.abs(pl.y - b.y) < 1e-6);
+    if (!alt || ueberlappt(alt, abriss)) return null;
+    let ziel: PlatzRef | null = null, abstand = Infinity;
+    // freiePlaetze ist nach Fläche und Nummer geordnet, der erste nächste Platz gewinnt
+    for (const { platz } of freiePlaetze(probe, a, aktuell, b.mass, ctx.cfg, b.busId)) {
+      if (platz.art !== "flaeche" || !flaechen.has(platz.id)) continue;
+      const d = Math.hypot(platz.x - b.x, platz.y - b.y);
+      if (d < abstand - 1e-6) (ziel = platz), (abstand = d);
+    }
+    if (!ziel) return null;
+    aktuell.find((x) => x.busId === b.busId)!.platz = ziel;
+    umzug.set(b.busId, ziel);
+  }
   return umzug;
+}
+
+/**
+ * Wie viele Busse stehen nach den Umzügen woanders (Meldung im Editor)? Es zählt eine neue Lage auf einer
+ * Stellplatzfläche. In der Halle hat ein Bus keinen festen Platz, dort wechselt nur der Bezug auf ein Teil (A3d-18).
+ */
+export function anzahlUmgesetzt(umzug: Map<number, PlatzRef>, belegung: Belegung[]): number {
+  return belegung.filter(({ busId, platz: alt }) => {
+    const neu = umzug.get(busId);
+    return neu?.art === "flaeche" && alt.art === "flaeche" && (Math.abs(neu.x - alt.x) > 1e-6 || Math.abs(neu.y - alt.y) > 1e-6);
+  }).length;
 }
 
 /** Abriss mit allen Folgen für die Busse: neue Plätze je Bus (A3d-18, A3d-11) und Teile, die eigenständig werden (A3d-17). */
