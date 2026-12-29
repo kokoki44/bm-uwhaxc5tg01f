@@ -9,6 +9,7 @@ import {
 import type { GrundstueckConfig } from "../config";
 import type { Rechteck, Seite } from "../depot/rechteck";
 import { platzAn, type FlaechenPlatz, type Reihen } from "../depot/stellflaeche";
+import { zufahrtRundum } from "../depot/hallenstationen";
 import { SEITEN, seitenTiefe, ueberlappt } from "../depot/rechteck";
 import { bildeVerbuende, type Verbund } from "../depot/verbund";
 
@@ -616,6 +617,23 @@ export function alleBusseHabenPlatz(hof: Betriebshof, a: PlatzAnalyse, belegung:
   return belegung.every((b) => platzFrei(hof, a, belegung, b.mass, b.platz, cfg, b.busId));
 }
 
+/** Dieselbe Analyse, als wäre jedes Teil und jeder Platz erreichbar: Damit fragt `platzFrei` nur, ob es den Platz gibt. */
+const alsErreichbar = (hof: Betriebshof, a: PlatzAnalyse): PlatzAnalyse => ({
+  ...a,
+  verbunden: new Set(hof.bauteile.map((b) => b.id)),
+  zugang: new Map(hof.bauteile.map((b) => [b.id, zufahrtRundum(b)])),
+  flaechen: new Map([...a.flaechen].map(([id, fl]) => [id, { ...fl, angeschlossen: fl.angeschlossen.map(() => true) }])),
+});
+
+/**
+ * `platzFrei` für einen Hof. Für die Busse aus `wartende` genügt es, dass es ihren Platz gibt und er für sie reicht: Sie
+ * haben gerade keine Zufahrt, zum Beispiel nach einem Zukauf an der Torseite (A3d-13).
+ */
+function platzPruefer(hof: Betriebshof, a: PlatzAnalyse, wartende: ReadonlySet<number>, cfg: BetriebshofConfig): (belegung: Belegung[], b: Belegung, platz?: PlatzRef) => boolean {
+  let da: PlatzAnalyse | null = null;
+  return (belegung, b, platz = b.platz) => platzFrei(hof, wartende.has(b.busId) ? (da ??= alsErreichbar(hof, a)) : a, belegung, b.mass, platz, cfg, b.busId);
+}
+
 /**
  * Umzüge beim Abriss eines Teils.
  * Halle (A3d-18): Ein Bus, dessen Teil abgerissen wird, wechselt in das verbleibende Teil desselben bisherigen Verbunds
@@ -625,8 +643,9 @@ export function alleBusseHabenPlatz(hof: Betriebshof, a: PlatzAnalyse, belegung:
  * (Regression Prüfung 3d, B3). Danach rücken die übrigen Busse, deren Platz das abgerissene Teil nicht überlappt, auf
  * den nächsten freien Platz der verbleibenden Teile (Abstand der Nordwestecken, dann kleinere Fläche und Nummer). Alle
  * Plätze des bisherigen Verbunds sind gleich groß, deshalb reicht es, die Busse der Reihe nach zu verteilen: Es bleibt
- * nur dann einer übrig, wenn es zu wenige Plätze gibt. Ein Bus auf dem abgerissenen Teil sperrt den Abriss. Liefert die
- * neuen Plätze je Bus, oder null, wenn ein Bus keinen Platz fände.
+ * nur dann einer übrig, wenn es zu wenige Plätze gibt. Ein Bus auf dem abgerissenen Teil sperrt den Abriss, ebenso ein
+ * wartender, dessen Platz es danach nicht mehr gibt: Er rückt nicht. Liefert die neuen Plätze je Bus, oder null, wenn ein
+ * Bus keinen Platz fände.
  */
 export function umzuegeBeimAbriss(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): Map<number, PlatzRef> | null {
   return umzuegeMitStationen(hof, bauteilId, belegung, ctx)?.umzug ?? null;
@@ -641,7 +660,7 @@ export type StationsUmzug = Map<number, { x: number; y: number } | null>;
  * Station am selben Platz rücken gemeinsam, zuerst und auf einen Platz, der für beide frei ist; danach die übrigen Busse,
  * dann die übrigen Stationen. Beide füllen verschiedene Listen, deshalb bleibt nur einer übrig, wenn es zu wenige Plätze gibt.
  */
-function umzuegeMitStationen(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext, speicher?: AnalyseSpeicher): { umzug: Map<number, PlatzRef>; stationen: StationsUmzug } | null {
+function umzuegeMitStationen(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext, speicher?: AnalyseSpeicher, wartende: ReadonlySet<number> = new Set()): { umzug: Map<number, PlatzRef>; stationen: StationsUmzug } | null {
   const umzug = new Map<number, PlatzRef>(), stationen: StationsUmzug = new Map();
   const vor = analysierePlaetze(hof, ctx, speicher);
   const vorher = vor.verbundVon.get(bauteilId);
@@ -653,7 +672,7 @@ function umzuegeMitStationen(hof: Betriebshof, bauteilId: number, belegung: Bele
   const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.filter((x) => x.id !== bauteilId) };
   const a = analysierePlaetze(probe, ctx, speicher);
   const rest = (vorher?.teile ?? []).filter((id) => id !== bauteilId);
-  const aktuell = belegung.map((b) => ({ ...b }));
+  const aktuell = belegung.map((b) => ({ ...b })), hatPlatz = platzPruefer(probe, a, wartende, ctx.cfg);
   const rueckt: { busId: number; mass: BusMass; x: number; y: number }[] = [];
   for (const b of betroffen) {
     const alt = b.platz;
@@ -662,10 +681,10 @@ function umzuegeMitStationen(hof: Betriebshof, bauteilId: number, belegung: Bele
     const kandidaten = alt.art === "flaeche" && alt.id !== bauteilId ? [alt.id, ...rest.filter((id) => id !== alt.id)] : rest;
     const ziel = kandidaten.find((id) => {
       const versuch = aktuell.map((x) => (x.busId === b.busId ? { ...x, platz: ref(id) } : x));
-      return platzFrei(probe, a, versuch, b.mass, ref(id), ctx.cfg, b.busId);
+      return hatPlatz(versuch, b, ref(id));
     });
     if (ziel === undefined) {
-      if (alt.art !== "flaeche") return null;
+      if (alt.art !== "flaeche" || wartende.has(b.busId)) return null;
       rueckt.push({ busId: b.busId, mass: b.mass, x: alt.x, y: alt.y });
       continue;
     }
@@ -764,7 +783,8 @@ export function wendeAbrissAn(hof: Betriebshof, bauteilId: number, abriss: Abris
 
 /**
  * Plant den Abriss eines Bauteils, ohne den Hof zu ändern; null, wenn danach ein Bus keinen gültigen Platz mehr hätte
- * (A3-22, A3d-13, A3d-18). Verschmelzen durch den Abriss andere Flächen (zum Beispiel, wenn eine L-Form zum Rechteck
+ * (A3-22, A3d-13, A3d-18). Hat ein Bus schon vorher keine Zufahrt, muss es seinen Platz danach nur noch geben: So lässt
+ * sich nach einem Zukauf ein Tor abreißen, das nicht mehr am Rand liegt. Verschmelzen durch den Abriss andere Flächen (zum Beispiel, wenn eine L-Form zum Rechteck
  * wird) oder drehen sich ihre Reihen, bleiben sie, wie sie sind, soweit belegte Plätze das brauchen (A3d-17).
  * Eine Ladestation muss danach einen Platz im Muster haben, erreichbar muss er nicht sein (A3d-25).
  */
@@ -774,17 +794,22 @@ export function planeAbriss(hof: Betriebshof, bauteilId: number, belegung: Beleg
   const speicher: AnalyseSpeicher = new Map();
   const vorher = analysierePlaetze(hof, ctx, speicher), { verbundVon } = vorher, verbund = verbundVon.get(bauteilId);
   const andereStationen = stationen.filter((b) => verbundVon.get(b.platz.id) !== verbund && platzImMuster(vorher, b.platz)).map((b): Wartend => ({ ...b, mit: new Set() }));
+  const ohneZufahrt = belegung.filter((b) => !platzFrei(hof, vorher, belegung, b.mass, b.platz, ctx.cfg, b.busId));
+  const wartende = new Set(ohneZufahrt.map((b) => b.busId)), nochDaVorher = platzPruefer(hof, vorher, wartende, ctx.cfg);
+  // Wer auch mit Zufahrt keinen gültigen Platz hätte, wartet nicht und sperrt wie bisher
+  for (const b of ohneZufahrt) if (!nochDaVorher(belegung, b)) wartende.delete(b.busId);
   // Umzüge nach dem Abriss; dieselben Merkmale gelten für den Hof davor, damit die Umzüge mit ihnen rechnen
   const umzuege = (probe: Betriebshof): Pick<AbrissPlan, "umzug" | "stationen"> | null => {
     const inProbe = new Map(probe.bauteile.map((b) => [b.id, b]));
     const vor: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => inProbe.get(b.id) ?? b) };
     const n = analysierePlaetze(probe, ctx, speicher);
     if (andereStationen.some((b) => !platzImMuster(n, b.platz))) return null;
-    const u = umzuegeMitStationen(vor, bauteilId, belegung, ctx, speicher);
+    const u = umzuegeMitStationen(vor, bauteilId, belegung, ctx, speicher, wartende);
     if (!u) return null;
     const { umzug } = u;
     const neu = belegung.map((b) => (umzug.has(b.busId) ? { ...b, platz: umzug.get(b.busId)! } : b));
-    return alleBusseHabenPlatz(probe, n, neu, ctx.cfg) ? { umzug, ...(u.stationen.size ? { stationen: u.stationen } : {}) } : null;
+    const hatPlatz = platzPruefer(probe, n, wartende, ctx.cfg);
+    return neu.every((b) => hatPlatz(neu, b)) ? { umzug, ...(u.stationen.size ? { stationen: u.stationen } : {}) } : null;
   };
   const rest: Betriebshof = { ...hof, bauteile: hof.bauteile.filter((x) => x.id !== bauteilId) };
   const ohneSchutz = umzuege(rest);
@@ -792,11 +817,12 @@ export function planeAbriss(hof: Betriebshof, bauteilId: number, belegung: Beleg
   // Schutz nur für Busse auf unbeteiligten Teilen; auf dem Verbund des abgerissenen Teils entscheiden die Umzüge
   const unbeteiligt = belegung.filter((b) => verbundVon.get(b.platz.id) !== verbund);
   if (!unbeteiligt.length && !andereStationen.length) return null;
-  const schutz = schuetzeBelegte(rest, unbeteiligt, ctx, undefined, (probe) => umzuege(probe) !== null, andereStationen, speicher);
+  const warten = unbeteiligt.filter((b) => wartende.has(b.busId)).map((b): Wartend => ({ ...b, mit: new Set(inHalle(vorher, belegung, b.platz)) }));
+  const schutz = schuetzeBelegte(rest, unbeteiligt.filter((b) => !wartende.has(b.busId)), ctx, undefined, (probe) => umzuege(probe) !== null, [...warten, ...andereStationen], speicher);
   return schutz && { ...umzuege(mitSchutz(rest, schutz))!, ...schutz };
 }
 
-/** Darf das Bauteil abgerissen werden? Nein, wenn danach ein Bus keinen gültigen Platz mehr hätte (A3-22, A3d-13, A3d-18). */
+/** Darf das Bauteil abgerissen werden (A3-22, A3d-13, A3d-18)? Bedingungen wie bei `planeAbriss`. */
 export function abrissErlaubt(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): boolean {
   return planeAbriss(hof, bauteilId, belegung, ctx) !== null;
 }

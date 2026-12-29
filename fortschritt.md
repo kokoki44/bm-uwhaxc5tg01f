@@ -273,6 +273,12 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Tests:
 10. Befunde der unabhängigen Prüfung behoben. Abriss und Zukauf auf Höfen mit vielen verschmolzenen Flächen rechnen mit denselben Ergebnissen viel schneller (schlimmster Hof der Prüfung: vorher über eine Minute, jetzt unter einer Sekunde), weil die Proben für den Schutz belegter Plätze Zwischenergebnisse wiederverwenden. Kaufsperre und Zeichnung folgen sofort, wenn bei offenem Editor ein Bus umgesetzt, gekauft, verkauft oder lackiert wird. Die Zahlenfelder der Ladestationen verlieren weder Fokus noch den Klick direkt nach dem Eintippen. Pläne mit unmöglicher Lage fallen beim Laden weg und sind nicht kaufbar. Der Bau einer zweiten Fläche setzt die Platzauswahl zurück. Dazu Tests für drei Stellen, an denen ein Fehler bisher nicht aufgefallen wäre.
 11. Zwei Fehler behoben, die auf langsamen Rechnern auffielen. Was man rechts im Editor direkt nach einer Änderung eingibt (Aufstellung, Platzgröße, halb getippte Zahl, offene Rückfrage), geht beim verzögerten Neuzeichnen nicht mehr verloren. Wird die Seite unmittelbar nach einem Schritt im Plan neu geladen, ist dieser Schritt gespeichert. Überlappende Speichervorgänge gelten in der Reihenfolge, in der sie kamen.
 
+### Fragen 1 bis 8 und fünf Änderungen am Editor (in Arbeit)
+
+Nach Kokos freigegebenem Plan vom 29.12.2026, je Schritt ein Commit mit Tests:
+
+1. Altes Tor nach einem Zukauf: Liegt es nicht mehr am Rand, lässt es sich im Plan abreißen, solange es den Platz jedes wartenden Busses noch gibt (A3d-13). Gekauft wird erst, wenn alle Busse wieder Zufahrt haben. Ein Tor in Betrieb bleibt gesperrt. Dazu ein Spielstand aus der Fassung davor als Testdatei: Er belegt in den nächsten Schritten, dass alte Stände unverändert laden.
+
 ## Merkposten für spätere Etappen
 
 - Krankheit, Urlaub und Reservefahrer (Ausfälle): Etappe 5 (Kokos Entscheidung zu F11 vom 26.11.2026).

@@ -416,3 +416,34 @@ test("Kauf gesperrt: fehlendes Geld mit Betrag, auch nach einer Buchung aus dem 
   expect(await konto(page)).toBeGreaterThanOrEqual(0);
   expect(fehler).toEqual([]);
 });
+
+test("Altes Tor nach einem Zukauf an der Torseite: abreißen, Fahrweg und neues Tor setzen, erst dann kaufen; mit Rückgängig", async ({ page }) => {
+  test.setTimeout(180000);
+  const fehler: string[] = [];
+  page.on("pageerror", (e) => fehler.push(String(e)));
+  await spielMitHofUndBus(page, "Altes Tor Test");
+  await page.getByTestId("menu-betriebshof").click();
+  const kaufen = page.getByTestId("plan-kaufen"), grund = page.getByTestId("plan-grund"), meldung = page.getByTestId("editor-meldung");
+  const tor = page.getByTestId("editor-liste").locator("button", { hasText: /^Zufahrt und Tor \d/ }), start = await konto(page);
+  // In Betrieb bleibt es gesperrt
+  await reisseAb(page, tor);
+  await expect(meldung).toContainText("lässt sich nicht abreißen: Ein Bus hätte danach keinen gültigen Platz mehr");
+  await kaufeZu(page, "w", 10);
+  await reisseAb(page, tor);
+  await expect(tor).toHaveCount(0);
+  await page.getByTestId("plan-zurueck").click();
+  await expect(tor).toHaveCount(1);
+  await reisseAb(page, tor);
+  await expect(tor).toHaveCount(0);
+  await baue(page, "fahrweg", [-6, 16, 10, 7]);
+  await expect(kaufen).toBeDisabled();
+  await expect(grund).toContainText("Bus 1");
+  await expect(grund).toContainText("neues Tor");
+  await baue(page, "tor", [-10, 16, 4, 7]);
+  await expect(kaufen).toBeEnabled();
+  const summe = await euroWert(page.getByTestId("plan-summe"));
+  await kaufePlan(page);
+  expect(await konto(page)).toBeCloseTo(start - summe, 2);
+  await expect(page.getByTestId("editor-gueltig")).toHaveClass("ok");
+  expect(fehler).toEqual([]);
+});

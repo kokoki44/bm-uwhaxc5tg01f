@@ -15,6 +15,9 @@ const plaetzeVon = (a: HofAnalyse, v: Verbund): number => {
   return k?.art === "halle" ? k.plaetze : 0;
 };
 
+/** Zufahrt an allen Seiten, in ganzer Länge. */
+export const zufahrtRundum = (b: Bauteil): Kontakt[] => SEITEN.map((seite) => (seite === "n" || seite === "s" ? { seite, von: b.x, bis: b.x + b.b } : { seite, von: b.y, bis: b.y + b.t }));
+
 /**
  * So viele Stationen kann eine Halle behalten: ihre angezeigten Plätze. Ohne Zufahrt sind das 0, zum Beispiel nach einem
  * Zukauf an der Torseite, bis das neue Tor liegt; dann zählen die Plätze, die sie mit Zufahrt an allen Seiten hätte.
@@ -23,8 +26,7 @@ function hoechstensBehalten(hof: Betriebshof, a: HofAnalyse, v: Verbund, ctx: Ho
   const plaetze = plaetzeVon(a, v);
   if (plaetze) return plaetze;
   const teile = teileVon(hof, v);
-  const rundum = new Map(teile.map((b): [number, Kontakt[]] => [b.id, SEITEN.map((seite) => (seite === "n" || seite === "s" ? { seite, von: b.x, bis: b.x + b.b } : { seite, von: b.y, bis: b.y + b.t }))]));
-  return hallenPlaetzeImVerbund(teile, rundum, kleinsterBus(ctx.busse), ctx.cfg);
+  return hallenPlaetzeImVerbund(teile, new Map(teile.map((b) => [b.id, zufahrtRundum(b)])), kleinsterBus(ctx.busse), ctx.cfg);
 }
 
 /** Hallen-Verbünde eines Hofs, ohne ihn ganz zu analysieren. */

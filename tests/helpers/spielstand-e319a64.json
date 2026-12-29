@@ -1,0 +1,168 @@
+{
+ "version": 4,
+ "savedAt": "2026-12-29T08:00:00.000Z",
+ "payload": {
+  "firma": {
+   "name": "Altstand Bus",
+   "farbe": "#123456"
+  },
+  "kontostandEur": 3832260,
+  "startZeit": 1798531200000,
+  "gemeinde": {
+   "name": "Norderstedt",
+   "region": "DE-SH",
+   "quelle": {
+    "art": "norderstedt"
+   }
+  },
+  "freischaltungen": {
+   "gebiete": {
+    "r422634": "start"
+   },
+   "konzessionen": [],
+   "auftraege": []
+  },
+  "betriebshof": "{\"version\":2,\"grundstueck\":{\"standortId\":51767592,\"standortName\":\"Gewerbefläche Altstand\",\"ursprung\":[10.052770028276493,53.68055357769083],\"flaeche\":{\"x\":0,\"y\":0,\"b\":100,\"t\":94},\"preisEurM2\":174,\"kaufpreisEur\":1635600},\"bauteile\":[{\"id\":1,\"typ\":\"tor\",\"x\":0,\"y\":20,\"b\":4,\"t\":7},{\"id\":2,\"typ\":\"fahrweg\",\"x\":4,\"y\":20,\"b\":96,\"t\":7},{\"id\":3,\"typ\":\"fahrweg\",\"x\":4,\"y\":27,\"b\":6,\"t\":67},{\"id\":4,\"typ\":\"stellplatz\",\"x\":4,\"y\":5,\"b\":4,\"t\":15,\"ladeleistungKw\":300},{\"id\":5,\"typ\":\"stellplatz\",\"x\":8,\"y\":5,\"b\":4,\"t\":15},{\"id\":6,\"typ\":\"stellplatz\",\"x\":12,\"y\":5,\"b\":4,\"t\":15,\"ladeleistungKw\":150},{\"id\":7,\"typ\":\"stellplatz\",\"x\":16,\"y\":5,\"b\":4,\"t\":15},{\"id\":8,\"typ\":\"halle\",\"x\":30,\"y\":5,\"b\":8,\"t\":15,\"hallenStationen\":[18,19],\"ladeleistungKw\":150},{\"id\":9,\"typ\":\"halle\",\"x\":38,\"y\":5,\"b\":8,\"t\":15},{\"id\":10,\"typ\":\"ladeplatz\",\"x\":50,\"y\":5,\"b\":4,\"t\":15,\"ladeleistungKw\":150},{\"id\":11,\"typ\":\"werkstatt\",\"x\":82,\"y\":27,\"b\":5,\"t\":15},{\"id\":12,\"typ\":\"buero\",\"x\":88,\"y\":27,\"b\":4,\"t\":4},{\"id\":13,\"typ\":\"stellflaeche\",\"x\":10,\"y\":27,\"b\":40,\"t\":31,\"platzKurzM\":3.45,\"platzLangM\":13.7,\"aufstellung\":\"senkrecht\",\"stationen\":[{\"id\":15,\"x\":23.8,\"y\":27,\"ladeleistungKw\":150},{\"id\":17,\"x\":23.8,\"y\":44.2,\"ladeleistungKw\":150}]},{\"id\":14,\"typ\":\"stellflaeche\",\"x\":50,\"y\":27,\"b\":30,\"t\":31,\"platzKurzM\":3.45,\"platzLangM\":13.7,\"aufstellung\":\"senkrecht\",\"stationen\":[{\"id\":16,\"x\":61.75,\"y\":27,\"ladeleistungKw\":100}]}],\"naechsteId\":20}",
+  "hofplan": "{\"hof\":{\"version\":2,\"grundstueck\":{\"standortId\":51767592,\"standortName\":\"Gewerbefläche Altstand\",\"ursprung\":[10.052770028276493,53.68055357769083],\"flaeche\":{\"x\":0,\"y\":0,\"b\":100,\"t\":100},\"preisEurM2\":174,\"kaufpreisEur\":1740000},\"bauteile\":[{\"id\":1,\"typ\":\"tor\",\"x\":0,\"y\":20,\"b\":4,\"t\":7},{\"id\":2,\"typ\":\"fahrweg\",\"x\":4,\"y\":20,\"b\":96,\"t\":7},{\"id\":3,\"typ\":\"fahrweg\",\"x\":4,\"y\":27,\"b\":6,\"t\":67},{\"id\":4,\"typ\":\"stellplatz\",\"x\":4,\"y\":5,\"b\":4,\"t\":15,\"ladeleistungKw\":200},{\"id\":5,\"typ\":\"stellplatz\",\"x\":8,\"y\":5,\"b\":4,\"t\":15},{\"id\":7,\"typ\":\"stellplatz\",\"x\":16,\"y\":5,\"b\":4,\"t\":15},{\"id\":8,\"typ\":\"halle\",\"x\":30,\"y\":5,\"b\":8,\"t\":15,\"ladeleistungKw\":150,\"hallenStationen\":[18,19]},{\"id\":10,\"typ\":\"ladeplatz\",\"x\":50,\"y\":5,\"b\":4,\"t\":15,\"ladeleistungKw\":150},{\"id\":11,\"typ\":\"werkstatt\",\"x\":82,\"y\":27,\"b\":5,\"t\":15},{\"id\":12,\"typ\":\"buero\",\"x\":88,\"y\":27,\"b\":4,\"t\":4},{\"id\":13,\"typ\":\"stellflaeche\",\"x\":10,\"y\":27,\"b\":40,\"t\":31,\"platzKurzM\":3.45,\"platzLangM\":13.7,\"aufstellung\":\"senkrecht\",\"stationen\":[{\"id\":15,\"x\":23.8,\"y\":27,\"ladeleistungKw\":150},{\"id\":20,\"x\":41.05,\"y\":44.2,\"ladeleistungKw\":150}]},{\"id\":14,\"typ\":\"stellflaeche\",\"x\":50,\"y\":27,\"b\":30,\"t\":31,\"platzKurzM\":3.45,\"platzLangM\":13.7,\"aufstellung\":\"senkrecht\",\"stationen\":[{\"id\":16,\"x\":61.75,\"y\":27,\"ladeleistungKw\":100}]},{\"id\":21,\"typ\":\"stellflaeche\",\"x\":10,\"y\":58,\"b\":70,\"t\":18,\"platzKurzM\":3.45,\"platzLangM\":13.7,\"aufstellung\":\"senkrecht\"},{\"id\":22,\"typ\":\"fahrweg\",\"x\":4,\"y\":94,\"b\":6,\"t\":6}],\"naechsteId\":23},\"umzuege\":[{\"busId\":3,\"von\":{\"art\":\"halle\",\"id\":9},\"nach\":{\"art\":\"halle\",\"id\":8}}],\"schritte\":[{\"neu\":[],\"alt\":[[8,{\"id\":9,\"typ\":\"halle\",\"x\":38,\"y\":5,\"b\":8,\"t\":15}]],\"umzuege\":[]},{\"neu\":[],\"alt\":[[5,{\"id\":6,\"typ\":\"stellplatz\",\"x\":12,\"y\":5,\"b\":4,\"t\":15,\"ladeleistungKw\":150}]]},{\"neu\":[],\"alt\":[[10,{\"id\":13,\"typ\":\"stellflaeche\",\"x\":10,\"y\":27,\"b\":40,\"t\":31,\"platzKurzM\":3.45,\"platzLangM\":13.7,\"aufstellung\":\"senkrecht\",\"stationen\":[{\"id\":15,\"x\":23.8,\"y\":27,\"ladeleistungKw\":150},{\"id\":17,\"x\":23.8,\"y\":44.2,\"ladeleistungKw\":150}]}]]},{\"neu\":[],\"alt\":[[10,{\"id\":13,\"typ\":\"stellflaeche\",\"x\":10,\"y\":27,\"b\":40,\"t\":31,\"platzKurzM\":3.45,\"platzLangM\":13.7,\"aufstellung\":\"senkrecht\",\"stationen\":[{\"id\":15,\"x\":23.8,\"y\":27,\"ladeleistungKw\":150}]}]]},{\"neu\":[],\"alt\":[[3,{\"id\":4,\"typ\":\"stellplatz\",\"x\":4,\"y\":5,\"b\":4,\"t\":15,\"ladeleistungKw\":300}]]},{\"neu\":[21],\"alt\":[]},{\"neu\":[],\"alt\":[],\"grundstueck\":{\"flaeche\":{\"x\":0,\"y\":0,\"b\":100,\"t\":94},\"kaufpreisEur\":1635600}},{\"neu\":[22],\"alt\":[]}],\"basis\":{\"naechsteId\":20,\"kaufpreisEur\":1635600}}",
+  "zeit": 1798531200000,
+  "zufall": 2049452365,
+  "fuhrpark": "{\"version\":1,\"busse\":[{\"id\":1,\"flottennummer\":\"1\",\"kennzeichen\":\"SE-YP 5669\",\"modellId\":\"man_lions_city_12_e_2t\",\"herkunft\":\"neu\",\"baujahr\":2026,\"alterBeiKaufJahre\":0,\"kaufzeit\":1798531200000,\"kaufpreisEur\":520000,\"neupreisKonfigEur\":520000,\"laufleistungKm\":0,\"zustand\":100,\"batterieZustand\":100,\"huBis\":1830067200000,\"konfig\":{\"batterieKwh\":356,\"lackierung\":\"#123456\",\"optionen\":[\"kunststoff\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_keine\",\"abbiegeassistent\",\"notbremsassistent\"]},\"sitzplaetze\":44,\"stehplaetze\":44,\"platz\":{\"art\":\"stellplatz\",\"id\":4}},{\"id\":2,\"flottennummer\":\"2\",\"kennzeichen\":\"SE-O 9145\",\"modellId\":\"man_lions_city_12_e_2t\",\"herkunft\":\"neu\",\"baujahr\":2026,\"alterBeiKaufJahre\":0,\"kaufzeit\":1798531200000,\"kaufpreisEur\":520000,\"neupreisKonfigEur\":520000,\"laufleistungKm\":0,\"zustand\":100,\"batterieZustand\":100,\"huBis\":1830067200000,\"konfig\":{\"batterieKwh\":356,\"lackierung\":\"#123456\",\"optionen\":[\"kunststoff\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_keine\",\"abbiegeassistent\",\"notbremsassistent\"]},\"sitzplaetze\":44,\"stehplaetze\":44,\"platz\":{\"art\":\"halle\",\"id\":8}},{\"id\":3,\"flottennummer\":\"3\",\"kennzeichen\":\"SE-FC 4410\",\"modellId\":\"man_lions_city_12_e_2t\",\"herkunft\":\"neu\",\"baujahr\":2026,\"alterBeiKaufJahre\":0,\"kaufzeit\":1798531200000,\"kaufpreisEur\":520000,\"neupreisKonfigEur\":520000,\"laufleistungKm\":0,\"zustand\":100,\"batterieZustand\":100,\"huBis\":1830067200000,\"konfig\":{\"batterieKwh\":356,\"lackierung\":\"#123456\",\"optionen\":[\"kunststoff\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_keine\",\"abbiegeassistent\",\"notbremsassistent\"]},\"sitzplaetze\":44,\"stehplaetze\":44,\"platz\":{\"art\":\"halle\",\"id\":9}},{\"id\":4,\"flottennummer\":\"4\",\"kennzeichen\":\"SE-E 8294\",\"modellId\":\"man_lions_city_12_e_2t\",\"herkunft\":\"neu\",\"baujahr\":2026,\"alterBeiKaufJahre\":0,\"kaufzeit\":1798531200000,\"kaufpreisEur\":520000,\"neupreisKonfigEur\":520000,\"laufleistungKm\":0,\"zustand\":100,\"batterieZustand\":100,\"huBis\":1830067200000,\"konfig\":{\"batterieKwh\":356,\"lackierung\":\"#123456\",\"optionen\":[\"kunststoff\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_keine\",\"abbiegeassistent\",\"notbremsassistent\"]},\"sitzplaetze\":44,\"stehplaetze\":44,\"platz\":{\"art\":\"flaeche\",\"id\":13,\"x\":23.8,\"y\":27}},{\"id\":5,\"flottennummer\":\"5\",\"kennzeichen\":\"SE-TS 4896\",\"modellId\":\"man_lions_city_12_e_2t\",\"herkunft\":\"neu\",\"baujahr\":2026,\"alterBeiKaufJahre\":0,\"kaufzeit\":1798531200000,\"kaufpreisEur\":520000,\"neupreisKonfigEur\":520000,\"laufleistungKm\":0,\"zustand\":100,\"batterieZustand\":100,\"huBis\":1830067200000,\"konfig\":{\"batterieKwh\":356,\"lackierung\":\"#123456\",\"optionen\":[\"kunststoff\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_keine\",\"abbiegeassistent\",\"notbremsassistent\"]},\"sitzplaetze\":44,\"stehplaetze\":44,\"platz\":{\"art\":\"flaeche\",\"id\":13,\"x\":13.45,\"y\":44.2}},{\"id\":6,\"flottennummer\":\"6\",\"kennzeichen\":\"SE-UH 6122\",\"modellId\":\"man_lions_city_12_e_2t\",\"herkunft\":\"neu\",\"baujahr\":2026,\"alterBeiKaufJahre\":0,\"kaufzeit\":1798531200000,\"kaufpreisEur\":520000,\"neupreisKonfigEur\":520000,\"laufleistungKm\":0,\"zustand\":100,\"batterieZustand\":100,\"huBis\":1830067200000,\"konfig\":{\"batterieKwh\":356,\"lackierung\":\"#123456\",\"optionen\":[\"kunststoff\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_keine\",\"abbiegeassistent\",\"notbremsassistent\"]},\"sitzplaetze\":44,\"stehplaetze\":44,\"platz\":{\"art\":\"flaeche\",\"id\":14,\"x\":61.75,\"y\":27}}],\"angebote\":[{\"id\":1,\"modellId\":\"ebusco_3_0_12\",\"baujahr\":2016,\"alterJahre\":10,\"laufleistungKm\":370300,\"zustand\":62,\"zustandVon\":51,\"zustandBis\":66,\"batterieZustand\":80,\"batterieVon\":72,\"batterieBis\":82,\"huRestMonate\":3,\"konfig\":{\"batterieKwh\":300,\"lackierung\":\"#00843d\",\"optionen\":[\"kunststoff_polster\",\"konventionell\",\"heizung_elektrisch\",\"fgi_lcd\",\"rampe_keine\"]},\"neupreisKonfigEur\":583000,\"preisEur\":118514.98,\"erstellt\":1798531200000,\"ablauf\":1800230400000,\"inspiziert\":false},{\"id\":2,\"modellId\":\"altas_zhongtong_v7_i\",\"baujahr\":2015,\"alterJahre\":11,\"laufleistungKm\":669900,\"zustand\":51,\"zustandVon\":51,\"zustandBis\":66,\"batterieZustand\":78,\"batterieVon\":75,\"batterieBis\":85,\"huRestMonate\":4,\"konfig\":{\"batterieKwh\":165,\"lackierung\":\"#0063a6\",\"optionen\":[\"stoff\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_manuell\",\"ansagen_automatisch\",\"notbremsassistent\",\"fahrscheindrucker\"]},\"neupreisKonfigEur\":346500,\"preisEur\":49914.06,\"erstellt\":1798531200000,\"ablauf\":1800230400000,\"inspiziert\":false},{\"id\":3,\"modellId\":\"iveco_crossway_line_12_dsl\",\"baujahr\":2014,\"alterJahre\":12,\"laufleistungKm\":700300,\"zustand\":41,\"zustandVon\":41,\"zustandBis\":56,\"batterieZustand\":null,\"batterieVon\":null,\"batterieBis\":null,\"huRestMonate\":12,\"konfig\":{\"batterieKwh\":null,\"lackierung\":\"#f39200\",\"optionen\":[\"stoff\",\"konventionell\",\"fgi_punktmatrix\",\"rampe_keine\",\"klimaanlage\",\"ansagen_automatisch\",\"video\",\"fahrscheindrucker\"]},\"neupreisKonfigEur\":308197,\"preisEur\":25109.03,\"erstellt\":1798531200000,\"ablauf\":1800230400000,\"inspiziert\":false},{\"id\":4,\"modellId\":\"mercedes_ecitaro_fc_3t\",\"baujahr\":2023,\"alterJahre\":3,\"laufleistungKm\":136900,\"zustand\":86,\"zustandVon\":84,\"zustandBis\":99,\"batterieZustand\":null,\"batterieVon\":null,\"batterieBis\":null,\"huRestMonate\":11,\"konfig\":{\"batterieKwh\":null,\"lackierung\":\"#e30613\",\"optionen\":[\"kunststoff\",\"konventionell\",\"fgi_keine\",\"rampe_keine\",\"fahrgastzaehlung\",\"video\",\"wlan\"]},\"neupreisKonfigEur\":667000,\"preisEur\":505157.21,\"erstellt\":1798531200000,\"ablauf\":1800835200000,\"inspiziert\":false},{\"id\":5,\"modellId\":\"iveco_urbanway_12_dsl_3t\",\"baujahr\":2021,\"alterJahre\":5,\"laufleistungKm\":309600,\"zustand\":65,\"zustandVon\":60,\"zustandBis\":75,\"batterieZustand\":null,\"batterieVon\":null,\"batterieBis\":null,\"huRestMonate\":7,\"konfig\":{\"batterieKwh\":null,\"lackierung\":\"#0063a6\",\"optionen\":[\"kunststoff\",\"kamera\",\"fgi_fallblatt\",\"rampe_manuell\",\"ansagen_automatisch\",\"entwerter\"]},\"neupreisKonfigEur\":273197,\"preisEur\":149123.76,\"erstellt\":1798531200000,\"ablauf\":1801440000000,\"inspiziert\":false},{\"id\":6,\"modellId\":\"yutong_e18pro\",\"baujahr\":2019,\"alterJahre\":7,\"laufleistungKm\":310200,\"zustand\":75,\"zustandVon\":65,\"zustandBis\":80,\"batterieZustand\":86,\"batterieVon\":77,\"batterieBis\":87,\"huRestMonate\":6,\"konfig\":{\"batterieKwh\":563,\"lackierung\":\"#f2c500\",\"optionen\":[\"stoff\",\"konventionell\",\"heizung_elektrisch\",\"fgi_lcd\",\"rampe_manuell\",\"abbiegeassistent\",\"notbremsassistent\",\"fahrscheindrucker\"]},\"neupreisKonfigEur\":736500,\"preisEur\":304114.94,\"erstellt\":1798531200000,\"ablauf\":1800230400000,\"inspiziert\":false},{\"id\":7,\"modellId\":\"setra_s515_le\",\"baujahr\":2018,\"alterJahre\":8,\"laufleistungKm\":474700,\"zustand\":68,\"zustandVon\":66,\"zustandBis\":81,\"batterieZustand\":null,\"batterieVon\":null,\"batterieBis\":null,\"huRestMonate\":11,\"konfig\":{\"batterieKwh\":null,\"lackierung\":\"#7ab51d\",\"optionen\":[\"stoff\",\"konventionell\",\"fgi_keine\",\"rampe_manuell\",\"klimaanlage\",\"video\",\"abbiegeassistent\",\"notbremsassistent\",\"fahrscheindrucker\"]},\"neupreisKonfigEur\":284697,\"preisEur\":93735.73,\"erstellt\":1798531200000,\"ablauf\":1801440000000,\"inspiziert\":false},{\"id\":8,\"modellId\":\"iveco_crossway_line_13_dsl\",\"baujahr\":2020,\"alterJahre\":6,\"laufleistungKm\":232300,\"zustand\":69,\"zustandVon\":59,\"zustandBis\":74,\"batterieZustand\":null,\"batterieVon\":null,\"batterieBis\":null,\"huRestMonate\":10,\"konfig\":{\"batterieKwh\":null,\"lackierung\":\"#7ab51d\",\"optionen\":[\"kunststoff_polster\",\"konventionell\",\"fgi_keine\",\"rampe_manuell\",\"ansagen_automatisch\",\"fahrgastzaehlung\",\"wlan\",\"fahrscheindrucker\",\"entwerter\"]},\"neupreisKonfigEur\":268197,\"preisEur\":125913.57,\"erstellt\":1798531200000,\"ablauf\":1800835200000,\"inspiziert\":false},{\"id\":9,\"modellId\":\"skoda_ecity_36bb\",\"baujahr\":2019,\"alterJahre\":7,\"laufleistungKm\":408400,\"zustand\":71,\"zustandVon\":69,\"zustandBis\":84,\"batterieZustand\":86,\"batterieVon\":84,\"batterieBis\":94,\"huRestMonate\":1,\"konfig\":{\"batterieKwh\":266,\"lackierung\":\"#ffffff\",\"optionen\":[\"kunststoff_polster\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_manuell\",\"video\",\"notbremsassistent\",\"fahrscheindrucker\",\"entwerter\"]},\"neupreisKonfigEur\":536000,\"preisEur\":211008.96,\"erstellt\":1798531200000,\"ablauf\":1800230400000,\"inspiziert\":false},{\"id\":10,\"modellId\":\"man_lions_city_18_g_4t\",\"baujahr\":2022,\"alterJahre\":4,\"laufleistungKm\":232600,\"zustand\":83,\"zustandVon\":70,\"zustandBis\":85,\"batterieZustand\":null,\"batterieVon\":null,\"batterieBis\":null,\"huRestMonate\":9,\"konfig\":{\"batterieKwh\":null,\"lackierung\":\"#ffffff\",\"optionen\":[\"kunststoff_polster\",\"konventionell\",\"fgi_led\",\"rampe_keine\",\"klimaanlage\",\"fahrgastzaehlung\",\"video\",\"notbremsassistent\"]},\"neupreisKonfigEur\":460000,\"preisEur\":294083.29,\"erstellt\":1798531200000,\"ablauf\":1800835200000,\"inspiziert\":false},{\"id\":11,\"modellId\":\"iveco_eway_18_4t\",\"baujahr\":2017,\"alterJahre\":9,\"laufleistungKm\":444800,\"zustand\":58,\"zustandVon\":43,\"zustandBis\":58,\"batterieZustand\":82,\"batterieVon\":77,\"batterieBis\":87,\"huRestMonate\":1,\"konfig\":{\"batterieKwh\":720,\"lackierung\":\"#00843d\",\"optionen\":[\"kunststoff_polster\",\"konventionell\",\"heizung_elektrisch\",\"fgi_keine\",\"rampe_keine\",\"klimaanlage\",\"ansagen_automatisch\",\"fahrgastzaehlung\",\"video\",\"abbiegeassistent\",\"fahrscheindrucker\",\"entwerter\"]},\"neupreisKonfigEur\":920500,\"preisEur\":251271.28,\"erstellt\":1798531200000,\"ablauf\":1801440000000,\"inspiziert\":false},{\"id\":12,\"modellId\":\"man_lions_intercity_le_14\",\"baujahr\":2021,\"alterJahre\":5,\"laufleistungKm\":308600,\"zustand\":84,\"zustandVon\":77,\"zustandBis\":92,\"batterieZustand\":null,\"batterieVon\":null,\"batterieBis\":null,\"huRestMonate\":4,\"konfig\":{\"batterieKwh\":null,\"lackierung\":\"#6e6e6e\",\"optionen\":[\"kunststoff_polster\",\"konventionell\",\"fgi_punktmatrix\",\"rampe_elektrisch\",\"ansagen_automatisch\",\"notbremsassistent\"]},\"neupreisKonfigEur\":276197,\"preisEur\":168561.15,\"erstellt\":1798531200000,\"ablauf\":1801440000000,\"inspiziert\":false}],\"naechsteBusId\":7,\"naechsteFlottennummer\":7,\"naechsteAngebotId\":13}",
+  "personal": "{\"version\":1,\"lohntabelle\":{\"fahrer\":[20.85,21.17,21.48,21.8,22.12,22.44],\"mechaniker\":[20.85,21.17,21.48,21.8,22.12,22.44],\"buero\":[20.85,21.17,21.48,21.8,22.12,22.44],\"kontrolle\":[20.1,20.38,20.67,20.95,21.24,21.52],\"reinigung\":[17.96],\"kundenservice\":[20.1,20.38,20.67,20.95,21.24,21.52]},\"personen\":[],\"ausschreibungen\":[],\"naechsteId\":1}",
+  "netz": {
+   "version": 1,
+   "linien": [
+    {
+     "id": 1,
+     "nummer": "1",
+     "name": "Altstand",
+     "farbe": "#e30613",
+     "aktiv": true,
+     "perlen": [
+      {
+       "art": "halt",
+       "halt": "o333727165",
+       "standzeitS": 20
+      },
+      {
+       "art": "halt",
+       "halt": "o333727166",
+       "standzeitS": 20
+      },
+      {
+       "art": "halt",
+       "halt": "o333727173",
+       "standzeitS": 20
+      }
+     ],
+     "varianten": [
+      {
+       "id": 1,
+       "art": "hin",
+       "name": "Harksheide, Wilhelm-Busch-Platz nach Glashütte, Glashütter Kirchenweg",
+       "perlen": [
+        {
+         "art": "halt",
+         "halt": "o333727165",
+         "standzeitS": 20
+        },
+        {
+         "art": "halt",
+         "halt": "o333727166",
+         "standzeitS": 20
+        },
+        {
+         "art": "halt",
+         "halt": "o333727173",
+         "standzeitS": 20
+        }
+       ],
+       "wendezeitS": 300,
+       "takt": {
+        "werktag": [
+         {
+          "vonMin": 360,
+          "bisMin": 1200,
+          "taktMin": 20
+         }
+        ],
+        "werktagFerien": [],
+        "samstag": [],
+        "samstagFerien": [],
+        "sonnFeiertag": [],
+        "sonnFeiertagFerien": []
+       },
+       "eigenerFerientakt": {
+        "werktag": false,
+        "samstag": false,
+        "sonnFeiertag": false
+       },
+       "aenderungen": []
+      },
+      {
+       "id": 2,
+       "art": "rueck",
+       "name": "Glashütte, Glashütter Kirchenweg nach Harksheide, Wilhelm-Busch-Platz",
+       "perlen": [
+        {
+         "art": "halt",
+         "halt": "o334310447",
+         "standzeitS": 20
+        },
+        {
+         "art": "halt",
+         "halt": "o334310460",
+         "standzeitS": 20
+        },
+        {
+         "art": "halt",
+         "halt": "o334310462",
+         "standzeitS": 20
+        }
+       ],
+       "wendezeitS": 300,
+       "takt": {
+        "werktag": [
+         {
+          "vonMin": 360,
+          "bisMin": 1200,
+          "taktMin": 20
+         }
+        ],
+        "werktagFerien": [],
+        "samstag": [],
+        "samstagFerien": [],
+        "sonnFeiertag": [],
+        "sonnFeiertagFerien": []
+       },
+       "eigenerFerientakt": {
+        "werktag": false,
+        "samstag": false,
+        "sonnFeiertag": false
+       },
+       "aenderungen": []
+      }
+     ],
+     "busse": [
+      1
+     ]
+    }
+   ],
+   "neueHaltestellen": [],
+   "namen": {},
+   "naechsteLinieId": 2,
+   "naechsteVarianteId": 3,
+   "naechsteHaltestelleId": 1,
+   "naechsteZusatzId": 1
+  },
+  "dienste": {
+   "version": 1,
+   "dienste": [],
+   "eigeneFerienDienste": {
+    "werktag": false,
+    "samstag": false,
+    "sonnFeiertag": false
+   },
+   "naechsteId": 1
+  }
+ }
+}
