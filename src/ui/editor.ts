@@ -6,7 +6,7 @@ import {
 } from "../depot/hof";
 import { kontakt, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, planeAbriss, trenneTeile, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, planeAbriss, planeFlaechenAenderung, trenneTeile, type Belegung, type PlatzRef } from "../fleet/plaetze";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung } from "../depot/stellflaeche";
 import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
@@ -182,7 +182,7 @@ export function oeffneEditor(k: EditorKontext): void {
     },
   };
 
-  /** Platzgrößen zur Auswahl: längster Bus im Fuhrpark (Standard, wenn es Busse gibt), größter Bus je Bauart, Standard bei leerem Fuhrpark (A3d-7). */
+  /** Platzgrößen zur Auswahl: längster Bus im Fuhrpark (Vorgabe, wenn es Busse gibt), Standard (Vorgabe bei leerem Fuhrpark), größter Bus je Bauart (A3d-7). */
   function platzGroessen(): { wert: string; text: string; wahl: Omit<FlaechenWahl, "aufstellung"> }[] {
     const out: { wert: string; text: string; wahl: Omit<FlaechenWahl, "aufstellung"> }[] = [];
     const mass = (m: { laengeM: number; breiteM: number }) => {
@@ -192,10 +192,9 @@ export function oeffneEditor(k: EditorKontext): void {
     const laengster = laengsterBus(k.busse?.() ?? []);
     if (laengster) {
       out.push({ wert: "fuhrpark", text: t("editor.flaeche.fuhrpark", { l: zahl(laengster.laengeM), b: zahl(laengster.breiteM) }), wahl: mass(laengster) });
-    } else {
-      const sb = cfg.stellflaeche.standardBus;
-      out.push({ wert: "standard", text: t("editor.flaeche.standard", { l: zahl(sb.laengeM), b: zahl(sb.breiteM) }), wahl: mass(sb) });
     }
+    const sb = cfg.stellflaeche.standardBus;
+    out.push({ wert: "standard", text: t("editor.flaeche.standard", { l: zahl(sb.laengeM), b: zahl(sb.breiteM) }), wahl: mass(sb) });
     for (const [bauart, m] of Object.entries(groessterJeBauart(k.ctx.busse))) out.push({ wert: `bauart:${bauart}`, text: t("editor.flaeche.bauart", { bauart, l: zahl(m.laengeM), b: zahl(m.breiteM) }), wahl: mass(m) });
     return out;
   }
@@ -410,20 +409,50 @@ export function oeffneEditor(k: EditorKontext): void {
     out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-platz", text: t("editor.flaeche.platzLabel") }), wahl));
     const pw = ausgewaehlterPlatz ? wege.flaechenPlaetze.get(ausgewaehlterPlatz) : undefined;
     if (pw) out.push(h("p", { "data-testid": "auswahl-platz-weg", class: "fett", text: t("editor.flaeche.platzWeg", { nr: ausgewaehlterPlatz!.split(":")[1], m: zahl(pw.laengeM), s: zahl(pw.fahrzeitS), kmh: cfg.hofGeschwindigkeitKmh }) }));
-    // Platzgröße oder Aufstellung ändern: gesperrt, wenn ein Bus seinen Platz verlöre (A3d-13)
-    const neuGroesse = h("select", { id: "e-neu-groesse", "data-testid": "auswahl-flaeche-groesse" }, ...platzGroessen().map((g) => h("option", { value: g.wert, text: g.text })));
+    // Platzgröße oder Aufstellung ändern: gesperrt, wenn ein Bus seinen Platz verlöre oder kein Platz bliebe; bei weniger
+    // Plätzen erst nach einer Bestätigung (A3d-13). Die aktuelle Größe ist vorausgewählt (A3d-7).
+    const groessen = platzGroessen();
+    const istAktuell = (g: { wahl: Omit<FlaechenWahl, "aufstellung"> }) => Math.abs(g.wahl.platzKurzM - b.platzKurzM!) < 1e-6 && Math.abs(g.wahl.platzLangM - b.platzLangM!) < 1e-6;
+    if (!groessen.some(istAktuell))
+      groessen.unshift({
+        wert: "bisher", text: t("editor.flaeche.bisher", { l: zahl(b.platzLangM! - cfg.rangierraumM), b: zahl(b.platzKurzM! - cfg.seitenabstandM) }),
+        wahl: { platzKurzM: b.platzKurzM!, platzLangM: b.platzLangM! },
+      });
+    const aktuell = groessen.find(istAktuell)!;
+    const neuGroesse = h("select", { id: "e-neu-groesse", "data-testid": "auswahl-flaeche-groesse" }, ...groessen.map((g) => h("option", { value: g.wert, text: g.text, selected: g === aktuell })));
     const neuAufstellung = h("select", { id: "e-neu-aufstellung", "data-testid": "auswahl-flaeche-aufstellung" },
       ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: t(`aufstellung.${a}`), selected: a === b.aufstellung })));
     const aendern = h("button", { type: "button", "data-testid": "auswahl-flaeche-aendern", text: t("editor.flaeche.aendern") });
-    aendern.addEventListener("click", () => {
-      const g = platzGroessen().find((x) => x.wert === neuGroesse.value)!;
-      const ok = aendereFlaeche(hof, b.id, { ...g.wahl, aufstellung: neuAufstellung.value as Aufstellung }, k.belegung?.() ?? [], k.ctx);
-      if (!ok) return melde(t("editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
+    const bestaetigen = h("button", { type: "button", class: "primaer", "data-testid": "auswahl-flaeche-aendern-ja", hidden: true, text: t("editor.flaeche.aendernJa") });
+    const neueWahl = (): FlaechenWahl => ({ ...groessen.find((x) => x.wert === neuGroesse.value)!.wahl, aufstellung: neuAufstellung.value as Aufstellung });
+    const aendere = () => {
+      if (!aendereFlaeche(hof, b.id, neueWahl(), k.belegung?.() ?? [], k.ctx)) return melde(t("editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
       melde(t("editor.flaeche.geaendert", { name: bezeichnung(b) }), true);
       ausgewaehlterPlatz = null;
       aenderung();
+    };
+    aendern.addEventListener("click", () => {
+      const plan = planeFlaechenAenderung(hof, b.id, neueWahl(), k.ctx)!;
+      // Belegte Plätze zuerst prüfen, an einer Kopie
+      if (!aendereFlaeche(structuredClone(hof), b.id, neueWahl(), k.belegung?.() ?? [], k.ctx)) return melde(t("editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
+      if (plan.gesperrt) return melde(t("editor.flaeche.aendernKeinPlatz", { name: bezeichnung(b) }));
+      if (!plan.warnen) return aendere();
+      const { vorher, nachher } = plan;
+      const alleErreichbar = vorher.alle === vorher.erreichbar && nachher.alle === nachher.erreichbar;
+      melde(t(alleErreichbar ? "editor.flaeche.wenigerPlaetze" : "editor.flaeche.wenigerErreichbar", { vorher: vorher.alle, nachher: nachher.alle, erreichbarVorher: vorher.erreichbar, erreichbarNachher: nachher.erreichbar }));
+      bestaetigen.hidden = false;
+      bestaetigen.focus();
     });
-    out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-neu-groesse", text: t("editor.flaeche.platzgroesse") }), neuGroesse, h("label", { for: "e-neu-aufstellung", text: t("editor.flaeche.aufstellung") }), neuAufstellung), aendern);
+    bestaetigen.addEventListener("click", aendere);
+    // Eine andere Auswahl braucht eine neue Bestätigung
+    for (const x of [neuGroesse, neuAufstellung])
+      x.addEventListener("change", () => {
+        if (bestaetigen.hidden) return;
+        bestaetigen.hidden = true;
+        meldung.className = "meldung";
+        meldung.textContent = "";
+      });
+    out.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-neu-groesse", text: t("editor.flaeche.platzgroesse") }), neuGroesse, h("label", { for: "e-neu-aufstellung", text: t("editor.flaeche.aufstellung") }), neuAufstellung), aendern, bestaetigen);
     return out;
   }
 

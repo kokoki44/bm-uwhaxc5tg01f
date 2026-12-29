@@ -21,6 +21,73 @@ async function hofPunkt(page: Page, x: number, y: number) {
   }, [x, y] as const);
 }
 
+test("Platzgröße ändern: Warnung vor weniger Plätzen, Sperre bei 0, Standard mit Bus im Fuhrpark, aktuelle Größe vorausgewählt", async ({ page }) => {
+  test.setTimeout(240000);
+  const fehler: string[] = [];
+  page.on("pageerror", (e) => fehler.push(String(e)));
+  await spielMitHofUndBus(page, "Platzgröße Test");
+  await page.getByTestId("menu-betriebshof").click();
+  await page.getByTestId("zukauf-seite").selectOption("s");
+  await page.getByTestId("zukauf-meter").fill("60");
+  await page.getByTestId("zukauf-kaufen").click();
+  await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 100");
+  await baue(page, "fahrweg", { x: 46, y: 23, b: 4, t: 77 });
+  await baue(page, "fahrweg", { x: 6, y: 96, b: 40, t: 4 }); // Anschluss im Süden, für die Aufstellung längs
+  // Zwei Flächen ohne Berührung, Platzgröße "längster Bus im Fuhrpark": 40 × 34 (22 Plätze) und 40 × 20 (11 Plätze)
+  await baue(page, "stellflaeche", { x: 6, y: 40, b: 40, t: 34 });
+  await baue(page, "stellflaeche", { x: 6, y: 76, b: 40, t: 20 });
+  await page.getByTestId("werkzeug-auswahl").check();
+  const flaechen = page.getByTestId("editor-liste").locator("button", { hasText: "Stellplatzfläche" });
+  const groesse = page.getByTestId("auswahl-flaeche-groesse"), aufstellung = page.getByTestId("auswahl-flaeche-aufstellung");
+  const aendern = page.getByTestId("auswahl-flaeche-aendern"), ja = page.getByTestId("auswahl-flaeche-aendern-ja");
+  const waehle = async (name: string) => groesse.selectOption(await groesse.locator("option", { hasText: name }).first().evaluate((o) => (o as HTMLOptionElement).value));
+  const gewaehlt = groesse.locator("option:checked");
+
+  await flaechen.nth(0).click();
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("22 von 22 Plätzen erreichbar.");
+  await expect(gewaehlt).toContainText("Längster Bus im Fuhrpark");
+  // Weniger Plätze: Der erste Klick warnt nur, eine andere Auswahl nimmt die Bestätigung zurück
+  await waehle("Größter Bus Solo (");
+  await aendern.click();
+  await expect(page.getByTestId("editor-meldung")).toContainText("Plätze: 22, danach 11.");
+  await expect(ja).toBeVisible();
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("22 von 22 Plätzen erreichbar.");
+  await aufstellung.selectOption("laengs");
+  await expect(ja).toBeHidden();
+  await expect(page.getByTestId("editor-meldung")).toHaveText("");
+  await aufstellung.selectOption("senkrecht");
+  await aendern.click();
+  await ja.click();
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("11 von 11 Plätzen erreichbar.");
+  await expect(gewaehlt).toContainText("Größter Bus Solo (");
+  // Zurück auf "Standard", auch mit einem Bus im Fuhrpark: mehr Plätze, keine Rückfrage
+  await waehle("Standard (");
+  await aendern.click();
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("22 von 22 Plätzen erreichbar.");
+  await expect(gewaehlt).toContainText("Standard (");
+
+  // 40 × 20 m: Für Gelenkbusse passt kein Platz hinein, die Änderung ist gesperrt
+  await flaechen.nth(1).click();
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("11 von 11 Plätzen erreichbar.");
+  await waehle("Größter Bus Gelenk (");
+  await aendern.click();
+  await expect(page.getByTestId("editor-meldung")).toContainText("lässt sich nicht ändern: Danach gäbe es dort keinen erreichbaren Platz mehr");
+  await expect(ja).toBeHidden();
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("11 von 11 Plätzen erreichbar.");
+  // Nur die Aufstellung ändern: Die Größe "Standard" bleibt
+  await waehle("Standard (");
+  await aendern.click();
+  await expect(gewaehlt).toContainText("Standard (");
+  await aufstellung.selectOption("laengs");
+  await aendern.click();
+  await expect(page.getByTestId("editor-meldung")).toContainText("Plätze: 11, danach 10.");
+  await ja.click();
+  await expect(page.getByTestId("auswahl-flaeche")).toHaveText("10 von 10 Plätzen erreichbar.");
+  await expect(gewaehlt).toContainText("Standard (");
+  await expect(aufstellung).toHaveValue("laengs");
+  expect(fehler).toEqual([]);
+});
+
 test("Hofausbau: Stellplatzfläche, Weg zu einem Platz, Verbund, nicht verschmolzen, Umsetzen, Teilabriss", async ({ page }, info) => {
   test.setTimeout(240000);
   const fehler: string[] = [];

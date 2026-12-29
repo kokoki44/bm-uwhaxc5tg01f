@@ -237,6 +237,39 @@ export function aendereFlaeche(hof: Betriebshof, bauteilId: number, wahl: Flaech
   return true;
 }
 
+/** Plätze auf Stellplatzflächen: alle im Muster und davon die erreichbaren. */
+export interface PlatzZahl {
+  alle: number;
+  erreichbar: number;
+}
+
+/**
+ * Folgen einer Änderung von Platzgröße oder Aufstellung für die Zahl der Plätze (A3d-13), gerechnet an einer Kopie; null,
+ * wenn das Bauteil keine Stellplatzfläche ist. Gezählt werden vorher und nachher dieselben Teile: der bisherige Verbund
+ * und dazu jede Fläche, deren Verbund sich durch die Änderung anders zusammensetzt. Ein Nachbar, mit dem die Fläche
+ * verschmilzt oder der zerfällt, steht so auf beiden Seiten.
+ * `gesperrt`: Auf den Flächen, zu denen die geänderten Teile danach gehören, passt kein Platz mehr hinein, oder es ist
+ * keiner mehr erreichbar, obwohl es vorher welche gab. `warnen`: Eine der Zahlen sinkt. Busse prüft `aendereFlaeche`.
+ */
+export function planeFlaechenAenderung(
+  hof: Betriebshof, bauteilId: number, wahl: FlaechenWahl, ctx: HofKontext,
+): { vorher: PlatzZahl; nachher: PlatzZahl; gesperrt: boolean; warnen: boolean } | null {
+  const a = analysiereHof(hof, ctx);
+  const v = a.verbundVon.get(bauteilId);
+  if (!v || v.typ !== "stellflaeche") return null;
+  const n = analysiereHof({ ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? { ...b, ...wahl } : b)) }, ctx);
+  const zaehle = (an: HofAnalyse, ids: number[]): PlatzZahl => {
+    const flaechen = [...new Set(ids.map((id) => an.verbundVon.get(id)!.id))].map((id) => an.flaechen.get(id)!);
+    return { alle: flaechen.reduce((s, f) => s + f.muster.plaetze.length, 0), erreichbar: flaechen.reduce((s, f) => s + f.erreichbar, 0) };
+  };
+  const teile = (an: HofAnalyse, id: number) => an.verbundVon.get(id)!.teile.join();
+  const betroffen = hof.bauteile.filter((b) => b.typ === "stellflaeche" && (v.teile.includes(b.id) || teile(a, b.id) !== teile(n, b.id))).map((b) => b.id);
+  const vorher = zaehle(a, betroffen), nachher = zaehle(n, betroffen);
+  const eigenVorher = zaehle(a, v.teile), eigenNachher = zaehle(n, v.teile);
+  const gesperrt = eigenNachher.alle === 0 || (eigenVorher.erreichbar > 0 && eigenNachher.erreichbar === 0);
+  return { vorher, nachher, gesperrt, warnen: !gesperrt && (nachher.alle < vorher.alle || nachher.erreichbar < vorher.erreichbar) };
+}
+
 /** Ist der Platz für diesen Bus frei und passend? */
 export function platzFrei(hof: Betriebshof, a: HofAnalyse, belegung: Belegung[], bus: BusMass, platz: PlatzRef, cfg: BetriebshofConfig, ohneBusId?: number): boolean {
   return freiePlaetze(hof, a, belegung, bus, cfg, ohneBusId).some((f) => gleicherPlatz(f.platz, platz, a));

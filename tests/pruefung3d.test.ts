@@ -5,7 +5,7 @@ import { abreissen, bauen, ladeHof, laengsterBus, neuerHof, serialisiereHof, typ
 import type { Rechteck } from "../src/depot/rechteck";
 import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, planeAbriss, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -445,6 +445,66 @@ describe("Fehler 2: Teilabriss, Busse auf dem Rest rücken auf den nächsten fre
     expect(anzahlUmgesetzt(new Map([[1, { art: "halle", id: 2 }]]), [{ busId: 1, platz: { art: "halle", id: 1 }, mass: SOLO }])).toBe(0);
     expect(t("editor.umgesetztEins")).toBe("1 Bus wurde auf einen anderen Platz umgesetzt.");
     expect(t("editor.umgesetzt", { n: 3 })).toBe("3 Busse wurden auf andere Plätze umgesetzt.");
+  });
+});
+
+describe("Fehler 3: Platzgröße oder Aufstellung ändern, Plätze vorher und nachher (A3d-13)", () => {
+  const GROSS: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 16.5, aufstellung: "senkrecht" }; // 15-m-Bus
+  /** Tor im Westen, Stammweg x 16 bis 20 (auf Wunsch weggelassen), Flächen nach Vorgabe. */
+  function mit(flaechen: [Rechteck, FlaechenWahl][], anschluss = true) {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 60, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 60, b: 196, t: 7 });
+    if (anschluss) baue(h, k, "fahrweg", { x: 16, y: 0, b: 4, t: 60 });
+    return { h, k, f: flaechen.map(([r, w]) => baue(h, k, "stellflaeche", r, w)) };
+  }
+  const zahlen = (n: number, erreichbar = n) => ({ alle: n, erreichbar });
+
+  it("Verbund 40 × 17 aus zwei Teilen auf 15-m-Busse: 11 auf 0, gesperrt, der Hof bleibt unverändert", () => {
+    const { h, f } = mit([[{ x: 20, y: 0, b: 20, t: 17 }, SOLO_PLATZ], [{ x: 40, y: 0, b: 20, t: 17 }, SOLO_PLATZ]]);
+    const vorher = structuredClone(h);
+    for (const b of f) expect(planeFlaechenAenderung(h, b.id, GROSS, ctx)).toEqual({ vorher: zahlen(11), nachher: zahlen(0), gesperrt: true, warnen: false });
+    expect(h).toEqual(vorher);
+  });
+
+  it("40 × 34 auf 15-m-Busse: 22 auf 11, Warnung; zurück auf 12 m: 11 auf 22, keine Warnung", () => {
+    const { h, f: [a] } = mit([[{ x: 20, y: 0, b: 40, t: 34 }, SOLO_PLATZ]]);
+    expect(planeFlaechenAenderung(h, a.id, GROSS, ctx)).toEqual({ vorher: zahlen(22), nachher: zahlen(11), gesperrt: false, warnen: true });
+    expect(aendereFlaeche(h, a.id, GROSS, [], ctx)).toBe(true);
+    expect(planeFlaechenAenderung(h, a.id, SOLO_PLATZ, ctx)).toEqual({ vorher: zahlen(11), nachher: zahlen(22), gesperrt: false, warnen: false });
+    // unverändert: keine Warnung
+    expect(planeFlaechenAenderung(h, a.id, GROSS, ctx)).toMatchObject({ gesperrt: false, warnen: false });
+  });
+
+  it("Fläche ohne Anschluss: Muster 22 auf 11, erreichbar 0 vorher und nachher: nicht gesperrt, Warnung", () => {
+    const { h, f: [a] } = mit([[{ x: 20, y: 0, b: 40, t: 34 }, SOLO_PLATZ]], false);
+    expect(planeFlaechenAenderung(h, a.id, GROSS, ctx)).toEqual({ vorher: zahlen(22, 0), nachher: zahlen(11, 0), gesperrt: false, warnen: true });
+  });
+
+  it("alle Gassen verlieren ihren Anschluss (Aufstellung längs, Fahrweg nur im Westen): gesperrt, obwohl Plätze hineinpassen", () => {
+    const { h, f: [a] } = mit([[{ x: 20, y: 0, b: 40, t: 34 }, SOLO_PLATZ]]);
+    expect(planeFlaechenAenderung(h, a.id, { ...SOLO_PLATZ, aufstellung: "laengs" }, ctx)).toEqual({ vorher: zahlen(22), nachher: zahlen(18, 0), gesperrt: true, warnen: false });
+  });
+
+  it("verschmilzt die Fläche durch die Änderung mit dem Nachbarn, zählt der Nachbar vorher und nachher", () => {
+    // A 30 × 40 für 12 m und C 30 × 40 für 15 m, je 11 Plätze, Gassen von Nord nach Süd; verschmolzen 34
+    const { h, k, f: [, c] } = mit([[{ x: 20, y: 0, b: 30, t: 40 }, SOLO_PLATZ], [{ x: 50, y: 0, b: 30, t: 40 }, GROSS]]);
+    baue(h, k, "fahrweg", { x: 20, y: 40, b: 60, t: 4 });
+    expect(planeFlaechenAenderung(h, c.id, SOLO_PLATZ, ctx)).toEqual({ vorher: zahlen(22), nachher: zahlen(34), gesperrt: false, warnen: false });
+  });
+
+  it("zerlegt die Änderung den Verbund des Nachbarn, zählt dessen Verlust mit: Warnung", () => {
+    // A und B verschmolzen (34 Plätze). D (30 × 20, 8 Plätze) hat andere Plätze; mit gleichen entsteht eine L-Form
+    const { h, k, f: [a, b, d] } = mit([[{ x: 20, y: 0, b: 30, t: 40 }, SOLO_PLATZ], [{ x: 50, y: 0, b: 30, t: 40 }, SOLO_PLATZ], [{ x: 80, y: 0, b: 30, t: 20 }, GROSS]]);
+    baue(h, k, "fahrweg", { x: 20, y: 40, b: 60, t: 4 });
+    baue(h, k, "fahrweg", { x: 110, y: 0, b: 4, t: 60 });
+    expect(analysiereHof(h, ctx).verbundVon.get(b.id)!.teile).toEqual([a.id, b.id]);
+    expect(planeFlaechenAenderung(h, d.id, SOLO_PLATZ, ctx)).toEqual({ vorher: zahlen(42), nachher: zahlen(30), gesperrt: false, warnen: true });
+  });
+
+  it("andere Bauteile haben keine Platzgröße", () => {
+    const { h } = mit([]);
+    expect(planeFlaechenAenderung(h, h.bauteile[0].id, GROSS, ctx)).toBeNull();
   });
 });
 
