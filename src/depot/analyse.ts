@@ -468,6 +468,9 @@ const stirnseiten = (r: Rechteck): Seite[] => (r.b < r.t ? ["n", "s"] : r.b > r.
 const laengsteZufahrt = (zug: Kontakt[], s?: Seite) =>
   Math.max(0, ...vereinige(zug.filter((k) => !s || k.seite === s).map((k) => [k.von, k.bis] as [number, number])).map(([a, b]) => b - a));
 
+/** Liegt eine Stirnseite von r in ganzer Länge an den Zufahrten? Nur dann erreicht ein Bus den Stell- oder Ladeplatz. */
+export const anStirnseite = (r: Rechteck, zug: Kontakt[]): boolean => stirnseiten(r).some((s) => laengsteZufahrt(zug, s) >= seitenLaenge(r, s) - EPS);
+
 /** Ist die Fahrfläche groß genug, dass ein Bus darauf vorwärts wenden kann? */
 export const istWendeflaeche = (r: Rechteck, cfg: BetriebshofConfig) => Math.min(r.b, r.t) >= cfg.wendeflaecheMinM - EPS;
 
@@ -693,8 +696,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const zug = zugang.get(b.id) ?? [];
     if (BUSPLATZ.includes(b.typ)) {
       // Ein Bus erreicht den Platz, wenn eine Stirnseite ganz an Fahrweg oder Tor grenzt
-      const ok = stirnseiten(b).some((s) => laengsteZufahrt(zug, s) >= seitenLaenge(b, s) - EPS);
-      if (ok) verbunden.add(b.id);
+      if (anStirnseite(b, zug)) verbunden.add(b.id);
       else fehler.push({ code: "stellplatzNichtErreichbar", bauteil: b.id });
     } else if (b.typ === "halle") {
       // Ein Hallen-Verbund ist erreichbar, wenn er mindestens einen Platz hat; dann alle seine Teile (A3d-5)

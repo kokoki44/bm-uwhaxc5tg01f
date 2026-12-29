@@ -6,8 +6,8 @@ import type { Aufstellung, Reihen } from "./stellflaeche";
 
 /** Alle Bauteile der Bauteiltabelle im Konzept. Alle sind von Anfang an baubar. */
 export const BAUTEIL_TYPEN = [
-  "tor", "fahrweg", "stellplatz", "halle", "werkstatt", "waschanlage", "lager",
-  "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum", "stellflaeche",
+  "tor", "fahrweg", "stellplatz", "stellflaeche", "halle", "werkstatt", "waschanlage", "lager",
+  "buero", "tankstelle", "ladeplatz", "toilette", "kueche", "pausenraum",
 ] as const;
 export type BauteilTyp = (typeof BAUTEIL_TYPEN)[number];
 

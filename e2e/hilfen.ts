@@ -1,5 +1,14 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
+/** Einzelner Stellplatz in fester Größe "Standard" (4 × 15 m), nur mit Tastatur; die Ausrichtung ergibt sich aus dem Fahrweg. */
+export async function baueStellplatz(page: Page, x: number, y: number) {
+  await page.getByTestId("werkzeug-stellplatz").check();
+  await page.getByTestId("flaeche-platzgroesse").selectOption("standard");
+  await page.getByTestId("e-x").fill(String(x));
+  await page.getByTestId("e-y").fill(String(y));
+  await page.getByTestId("e-y").press("Enter");
+}
+
 /** Neues Spiel mit Betriebshof (Tor, Fahrweg, Stellplätze, Werkstatt, Büro) und einem gekauften Elektrobus. */
 export async function spielMitHofUndBus(page: Page, firma = "Linien Test") {
   await page.goto("./?test");
@@ -20,7 +29,7 @@ export async function spielMitHofUndBus(page: Page, firma = "Linien Test") {
   };
   await bau("tor", [0, 16, 4, 7]);
   await bau("fahrweg", [4, 16, 46, 7]);
-  for (const x of [4, 8, 12, 16]) await bau("stellplatz", [x, 2, 4, 14]);
+  for (const x of [4, 8, 12, 16]) await baueStellplatz(page, x, 1);
   await bau("werkstatt", [4, 23, 5, 15]);
   await bau("buero", [27, 23, 4, 4]);
   await expect(page.getByTestId("editor-betrieb")).toHaveText(/✔ Betriebsbereit/);

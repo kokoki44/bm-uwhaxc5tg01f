@@ -4,6 +4,7 @@ import {
   abreissen, BAUTEIL_TYPEN, baukostenEur, groessterJeBauart, mindestmass, passtBus, pruefeLage, setzeLadeleistung, zukaufHoechstM, zukaufKostenEur,
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext,
 } from "../depot/hof";
+import { platzAbEcke, platzMass, platzUmPunkt, type PlatzLage } from "../depot/platz";
 import { kontakt, type Rechteck, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
 import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, hallenplatzJeBus, planeAbriss, loeseMerkmale, planeFlaechenAenderung, wendeSchutzAn, zukaufenMitBelegung, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
@@ -99,7 +100,7 @@ export function oeffneEditor(k: EditorKontext): void {
   werkzeuge.append(radio("auswahl", t("editor.auswaehlen")));
   for (const typ of BAUTEIL_TYPEN) {
     const m = mindestmass(typ, k.ctx);
-    werkzeuge.append(radio(typ, `${symbol(typ)}: ${bauteilName(typ)}`, cfg.bauteile[typ].farbe, t("editor.werkzeugHilfe", { kosten: euro(cfg.bauteile[typ].kostenEurM2), kurz: zahl(m.kurz), lang: zahl(m.lang) })));
+    werkzeuge.append(radio(typ, `${symbol(typ)}: ${bauteilName(typ)}`, cfg.bauteile[typ].farbe, t(typ === "stellplatz" ? "editor.werkzeugHilfeStellplatz" : "editor.werkzeugHilfe", { kosten: euro(cfg.bauteile[typ].kostenEurM2), kurz: zahl(m.kurz), lang: zahl(m.lang) })));
   }
   const rasterWahl = h("select", { id: "e-raster", "data-testid": "editor-raster" }, ...cfg.raster.map((r) => h("option", { value: r, text: t("einheit.m", { n: r }), selected: r === raster })));
   rasterWahl.addEventListener("change", () => ((raster = Number(rasterWahl.value)), zeichne()));
@@ -111,23 +112,25 @@ export function oeffneEditor(k: EditorKontext): void {
   const [ly, ey] = feld("e-y", t("editor.y"));
   const [lb, eb] = feld("e-b", t("editor.breite"));
   const [lt, et] = feld("e-t", t("editor.tiefe"));
-  // Stellplatzfläche (A3d-7, A3d-9): Platzgröße und Aufstellung, nur bei diesem Werkzeug sichtbar
-  const platzWahl = h("select", { id: "e-platzgroesse", "data-testid": "flaeche-platzgroesse" });
+  // Platzgröße für Stellplatz und Stellplatzfläche (A3d-7, A3d-21), Aufstellung nur für die Fläche (A3d-9)
+  const platzWahl = h("select", { id: "e-platzgroesse", "data-testid": "flaeche-platzgroesse", "aria-describedby": "e-baukosten" });
   const aufstellungWahl = h("select", { id: "e-aufstellung", "data-testid": "flaeche-aufstellung" },
     ...(["senkrecht", "laengs"] as Aufstellung[]).map((a) => h("option", { value: a, text: t(`aufstellung.${a}`) })));
+  const la = h("label", { for: "e-aufstellung", text: t("editor.flaeche.aufstellung") });
   const flaechenEinstellung = h("div", { class: "zweispaltig", "data-testid": "flaeche-einstellung", hidden: true },
-    h("label", { for: "e-platzgroesse", text: t("editor.flaeche.platzgroesse") }), platzWahl,
-    h("label", { for: "e-aufstellung", text: t("editor.flaeche.aufstellung") }), aufstellungWahl);
+    h("label", { for: "e-platzgroesse", text: t("editor.flaeche.platzgroesse") }), platzWahl, la, aufstellungWahl);
   for (const x of [platzWahl, aufstellungWahl]) x.addEventListener("change", zeigeBaukosten);
   const bauKnopf = h("button", { type: "submit", class: "primaer", "data-testid": "editor-bauen", text: t("editor.bauen") });
-  const bauKosten = h("p", { class: "hilfe", "data-testid": "editor-baukosten" });
+  const bauKosten = h("p", { id: "e-baukosten", class: "hilfe", "data-testid": "editor-baukosten" });
   const eingabe = h("form", { class: "eingabe", "data-testid": "editor-eingabe" }, h("h3", { text: t("editor.eingabe") }), h("div", { class: "zweispaltig" }, lx, ex, ly, ey, lb, eb, lt, et), flaechenEinstellung, bauKosten, bauKnopf);
   eingabe.addEventListener("submit", (e) => {
     e.preventDefault();
     if (werkzeug === "auswahl") return melde(t("editor.erstWerkzeug"));
+    if (werkzeug === "stellplatz") return versucheBau(platzAusFeldern().platz);
     versucheBau({ x: Number(ex.value), y: Number(ey.value), b: Number(eb.value), t: Number(et.value) });
   });
   for (const i of [eb, et]) i.addEventListener("input", zeigeBaukosten);
+  for (const i of [ex, ey]) i.addEventListener("input", () => werkzeug === "stellplatz" && zeigePlatzVorschau(platzAusFeldern()));
 
   const seiteWahl = h("select", { id: "e-seite", "data-testid": "zukauf-seite" }, ...(["n", "o", "s", "w"] as Seite[]).map((s) => h("option", { value: s, text: t(`seite.${s}` as TextKey) })));
   const zukaufM = h("input", { id: "e-zukauf", type: "number", min: 1, step: 1, value: cfg.zukaufStandardM, "data-testid": "zukauf-meter" });
@@ -206,8 +209,13 @@ export function oeffneEditor(k: EditorKontext): void {
 
   function waehleWerkzeug(w: BauteilTyp | "auswahl") {
     werkzeug = w;
-    flaechenEinstellung.hidden = w !== "stellflaeche";
-    if (w === "stellflaeche") {
+    entferneVorschau();
+    const einzeln = w === "stellplatz", flaeche = w === "stellflaeche";
+    flaechenEinstellung.hidden = !einzeln && !flaeche;
+    for (const x of [la, aufstellungWahl]) x.hidden = !flaeche;
+    // Ein einzelner Stellplatz hat eine feste Größe (A3d-21): keine Eingabe von Breite und Tiefe
+    for (const x of [lb, eb, lt, et]) x.hidden = einzeln;
+    if (einzeln || flaeche) {
       const alt = platzWahl.value;
       platzWahl.replaceChildren(...platzGroessen().map((g) => h("option", { value: g.wert, text: g.text, selected: g.wert === alt })));
     }
@@ -222,7 +230,20 @@ export function oeffneEditor(k: EditorKontext): void {
     zeigeBaukosten();
   }
 
+  /** Feste Maße des einzelnen Stellplatzes nach der gewählten Platzgröße. */
+  const einzelMass = () => {
+    const w = flaechenWahl();
+    return platzMass({ kurz: w.platzKurzM, lang: w.platzLangM });
+  };
+  const platzAusFeldern = () => platzAbEcke(hof, [Number(ex.value), Number(ey.value)], einzelMass(), k.ctx);
+
   function zeigeBaukosten() {
+    if (werkzeug === "stellplatz") {
+      entferneVorschau();
+      const m = einzelMass();
+      bauKosten.textContent = `${kostenText("stellplatz", { x: 0, y: 0, b: m.kurz, t: m.lang })} ${t("editor.stellplatz.mass", { kurz: m.kurz, lang: m.lang })}`;
+      return;
+    }
     const r = { x: 0, y: 0, b: Number(eb.value) || 0, t: Number(et.value) || 0 };
     bauKosten.textContent = werkzeug === "auswahl" ? t("editor.auswahlHilfe") : kostenText(werkzeug, r);
     // Stellplatzfläche: Zahl der Plätze sofort (Konzept)
@@ -618,6 +639,44 @@ export function oeffneEditor(k: EditorKontext): void {
   const setzeFelder = (werte: readonly (string | number)[]) => [ex, ey, eb, et].forEach((i, n) => (i.value = String(werte[n])));
   const vorschauMuster = NS("g", { "data-testid": "vorschau-muster", "pointer-events": "none" });
 
+  function zeichneVorschau(typ: BauteilTyp, r: Rechteck): SVGElement {
+    if (!vorschau) {
+      vorschau = NS("rect", { fill: cfg.bauteile[typ].farbe, "fill-opacity": 0.5, stroke: Z.text, "stroke-dasharray": "4 2", "stroke-width": 2, "vector-effect": "non-scaling-stroke", "pointer-events": "none", "data-testid": "vorschau" });
+      svg.append(vorschau);
+      if (typ === "stellflaeche") svg.append(vorschauMuster);
+      gezeigt = "";
+    }
+    for (const [a, v] of [["x", r.x], ["y", r.y], ["width", r.b], ["height", r.t]] as const) vorschau.setAttribute(a, String(v));
+    return vorschau;
+  }
+  function entferneVorschau() {
+    vorschau?.remove();
+    vorschau = null;
+    vorschauMuster.replaceChildren();
+    vorschauMuster.remove();
+    gezeigt = "";
+  }
+  /** Warum sich das Rechteck hier nicht bauen lässt (ohne belegte Plätze); der Rahmen wird dann rot und schraffiert. */
+  function pruefeVorschau(rahmen: SVGElement, typ: BauteilTyp, r: Rechteck): BauFehler | null {
+    const leer = r.b === 0 || r.t === 0;
+    const grund = leer ? null : pruefeLage(hof, typ, r, k.ctx) ?? (k.spiel.kontostandEur < baukostenEur(typ, r, cfg) ? "geldFehlt" : null);
+    rahmen.setAttribute("stroke", grund ? Z.nichtVerbunden : Z.text);
+    rahmen.setAttribute("fill", grund ? "url(#schraffur)" : cfg.bauteile[typ].farbe);
+    return grund;
+  }
+
+  /** Vorschau eines einzelnen Stellplatzes unter dem Zeiger oder aus den Feldern: Kosten, Maße und was dagegen spricht (A3d-21). */
+  function zeigePlatzVorschau({ platz, amFahrweg }: PlatzLage) {
+    const rahmen = zeichneVorschau("stellplatz", platz);
+    const schluessel = [platz.x, platz.y, platz.b, platz.t].join();
+    if (schluessel === gezeigt) return;
+    gezeigt = schluessel;
+    const grund = pruefeVorschau(rahmen, "stellplatz", platz);
+    const m = einzelMass();
+    const hinweis = grund ? baufehlerText(grund, "stellplatz") : amFahrweg ? "" : t("editor.meldung.stellplatzNichtErreichbar", { bauteil: t("editor.stellplatz.dieser") });
+    bauKosten.textContent = `${kostenText("stellplatz", platz)} ${hinweis ? t("zeichen.warnung", { text: hinweis }) : t("editor.stellplatz.mass", { kurz: m.kurz, lang: m.lang })}`;
+  }
+
   /**
    * Vorschau einer Stellplatzfläche beim Ziehen: Plätze, Gassen, Zahl und Kosten, oder der Grund, warum sie hier nicht
    * gebaut werden kann. Gerechnet wird nur bei einem neuen Rechteck auf dem Raster und ohne Analyse des Hofs; Anschluss,
@@ -628,10 +687,7 @@ export function oeffneEditor(k: EditorKontext): void {
     if (schluessel === gezeigt) return;
     gezeigt = schluessel;
     setzeFelder([r.x, r.y, r.b, r.t]);
-    const leer = r.b === 0 || r.t === 0;
-    const grund = leer ? null : pruefeLage(hof, "stellflaeche", r, k.ctx) ?? (k.spiel.kontostandEur < baukostenEur("stellflaeche", r, cfg) ? "geldFehlt" : null);
-    rahmen.setAttribute("stroke", grund ? Z.nichtVerbunden : Z.text);
-    rahmen.setAttribute("fill", grund ? "url(#schraffur)" : cfg.bauteile.stellflaeche.farbe);
+    const grund = pruefeVorschau(rahmen, "stellflaeche", r);
     vorschauMuster.replaceChildren();
     if (grund) {
       bauKosten.textContent = `${kostenText("stellflaeche", r)} ${t("zeichen.warnung", { text: baufehlerText(grund, "stellflaeche") })}`;
@@ -652,40 +708,40 @@ export function oeffneEditor(k: EditorKontext): void {
     const q = [amRaster(p[0]), amRaster(p[1])];
     return { x: Math.min(start![0], q[0]), y: Math.min(start![1], q[1]), b: Math.abs(q[0] - start![0]), t: Math.abs(q[1] - start![1]) };
   };
+  const bauteilAn = ([x, y]: [number, number]) => hof.bauteile.find((b) => x >= b.x && x <= b.x + b.b && y >= b.y && y <= b.y + b.t);
   svg.addEventListener("pointermove", (e) => {
+    if (werkzeug === "stellplatz") {
+      // Der Platz folgt dem Zeiger ohne gedrückte Taste; über einem Bauteil wählt der Klick aus, dort gibt es keine Vorschau
+      const p = hofPunkt(e);
+      return bauteilAn(p) ? zeigeBaukosten() : zeigePlatzVorschau(platzUmPunkt(hof, p, einzelMass(), raster, k.ctx));
+    }
     if (!start || werkzeug === "auswahl") return;
     const r = rechteckAus(hofPunkt(e));
-    if (!vorschau) {
-      vorschau = NS("rect", { fill: cfg.bauteile[werkzeug].farbe, "fill-opacity": 0.5, stroke: Z.text, "stroke-dasharray": "4 2", "stroke-width": 2, "vector-effect": "non-scaling-stroke", "data-testid": "vorschau" });
-      svg.append(vorschau);
-      if (werkzeug === "stellflaeche") svg.append(vorschauMuster);
-      gezeigt = "";
-    }
-    vorschau.setAttribute("x", String(r.x));
-    vorschau.setAttribute("y", String(r.y));
-    vorschau.setAttribute("width", String(r.b));
-    vorschau.setAttribute("height", String(r.t));
-    if (werkzeug === "stellflaeche") zeigeFlaechenVorschau(vorschau, r);
+    const rahmen = zeichneVorschau(werkzeug, r);
+    if (werkzeug === "stellflaeche") zeigeFlaechenVorschau(rahmen, r);
   });
+  svg.addEventListener("pointerleave", () => werkzeug === "stellplatz" && zeigeBaukosten());
   svg.addEventListener("pointerup", (e) => {
     if (!start || !startRoh) return;
     const p = hofPunkt(e);
     const r = rechteckAus(p);
-    const roh = startRoh;
+    const einzeln = werkzeug === "stellplatz";
+    const roh = einzeln ? p : startRoh;
     start = startRoh = null;
-    vorschau?.remove();
-    vorschau = null;
-    vorschauMuster.replaceChildren();
-    vorschauMuster.remove();
-    gezeigt = "";
-    const baut = werkzeug !== "auswahl" && r.b > 0 && r.t > 0;
+    entferneVorschau();
+    if (einzeln && !bauteilAn(p)) {
+      const { platz } = platzUmPunkt(hof, p, einzelMass(), raster, k.ctx);
+      [ex.value, ey.value] = [String(platz.x), String(platz.y)];
+      zeigeBaukosten();
+      return versucheBau(platz);
+    }
+    const baut = werkzeug !== "auswahl" && !einzeln && r.b > 0 && r.t > 0;
     // Ohne Rechteck war es ein Klick: Die Felder bekommen ihre Werte von vor dem Ziehen zurück
     if (baut) setzeFelder([r.x, r.y, r.b, r.t]);
     else if (werkzeug === "stellflaeche") setzeFelder(felderVorher);
     if (werkzeug === "stellflaeche") zeigeBaukosten();
     if (baut) return versucheBau(r);
-    const getroffen = hof.bauteile.find((b) => roh[0] >= b.x && roh[0] <= b.x + b.b && roh[1] >= b.y && roh[1] <= b.y + b.t);
-    ausgewaehlt = getroffen?.id ?? null;
+    ausgewaehlt = bauteilAn(roh)?.id ?? null;
     // Klick auf einen Platz einer Stellplatzfläche zeigt Weg und Zeit (Konzept)
     ausgewaehlterPlatz = null;
     for (const fl of analyse.flaechen.values()) {

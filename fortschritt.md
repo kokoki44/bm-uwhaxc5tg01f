@@ -257,6 +257,12 @@ Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Regressionstest:
     - V2, offen, Koko entscheidet: Löst eine Änderung von Platzgröße oder Aufstellung einen Verbund auf, kann ein Teil unter dem Mindestmaß allein übrig bleiben.
     - Zielkonflikt nach F1, offen, Koko entscheidet: Baut man nach einem Zukauf ohne Tor einen Fahrweg, mit dem die Teile einer Fläche einzeln mehr Plätze erreichen als zusammen, zerfällt die Fläche mit dem neuen Tor, und Busse darauf haben ohne Meldung keinen gültigen Platz (A3d-17).
 
+### Nachbesserung des Editors nach Kokos Test (in Arbeit)
+
+Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Tests:
+
+1. Einzelner Stellplatz in fester Größe (A3d-21): Platzgröße wählen, jeder Klick setzt einen Platz, die Ausrichtung ergibt sich aus dem Fahrweg. Die Vorschau folgt dem Zeiger und warnt schon vor dem Klick, wenn dort kein Bus hinkommt. Vorher wurde der ganze gezogene Bereich ein einziger Platz. "P: Stellplatzfläche" steht in der Liste jetzt direkt unter "P: Stellplatz".
+
 ## Merkposten für spätere Etappen
 
 - Krankheit, Urlaub und Reservefahrer (Ausfälle): Etappe 5 (Kokos Entscheidung zu F11 vom 26.11.2026).
