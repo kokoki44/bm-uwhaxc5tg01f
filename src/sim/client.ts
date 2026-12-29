@@ -20,8 +20,11 @@ export interface Simulation {
   pruefeDienste(anfrage: DienstAnfrage): Promise<TagesAuswertung>;
 }
 
-/** Startet den Simulations-Worker und meldet jeden Statuswert an die Oberfläche. */
-export function startSimulation(onStatus: (s: SimStatus) => void): Simulation {
+/**
+ * Startet den Simulations-Worker, angehalten bis zum ersten `setSpeed`, und meldet jeden Statuswert an die Oberfläche.
+ * `onAusfall`: Der Worker ließ sich nicht laden oder ist an einem Fehler gescheitert.
+ */
+export function startSimulation(onStatus: (s: SimStatus) => void, onAusfall: () => void): Simulation {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   const send = (m: ToWorker) => worker.postMessage(m);
   let naechste = 1;
@@ -47,7 +50,18 @@ export function startSimulation(onStatus: (s: SimStatus) => void): Simulation {
       }
     }
   };
+  // Offene Fragen bekämen sonst nie eine Antwort
+  const ausfall = (e: Event) => {
+    const grund = new Error(`Simulation ausgefallen: ${(e instanceof ErrorEvent && e.message) || e.type}`);
+    console.error(grund);
+    for (const o of offen.values()) o.fehler(grund);
+    offen.clear();
+    onAusfall();
+  };
+  worker.onerror = ausfall;
+  worker.onmessageerror = ausfall;
   send({ type: "init", options: config.sim });
+  send({ type: "setSpeed", speed: 0 });
   return {
     setSpeed: (speed) => send({ type: "setSpeed", speed }),
     stop: () => worker.terminate(),

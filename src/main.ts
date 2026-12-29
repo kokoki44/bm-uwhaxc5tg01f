@@ -34,12 +34,14 @@ import { baueLinienUi, berechne, haltKlick, sichtbarerLinienanteil, zeichneKarte
 import type { GespeicherterStand } from "./ui/setup";
 import { t, type TextKey } from "./i18n";
 import { createMap, zeigeWelt } from "./map/map";
-import { startSimulation } from "./sim/client";
+import { startSimulation, type Simulation } from "./sim/client";
+import type { SimStatus } from "./sim/core";
 import { createStore } from "./storage";
 import { h } from "./ui/dom";
 import { baueKopfleiste } from "./ui/header";
 import { aktionFuer, Zeitsteuerung } from "./ui/keys";
-import { zeigeLaden, zeigeSetup } from "./ui/setup";
+import { zeigeLaden, zeigeSetup, type Ladeanzeige } from "./ui/setup";
+import { starteBeaufsichtigt } from "./ui/start";
 import { oeffneFenster, schliesseFenster } from "./ui/windows";
 import type { WeltAntwort, WeltAuftrag } from "./world/worker";
 import type { World } from "./world/world";
@@ -83,23 +85,35 @@ const speicher: Promise<SaveStore | null> = createStore()
   });
 
 /** Lädt die Welt im Worker; die Oberfläche bleibt dabei bedienbar. */
-function ladeWelt(auftrag: WeltAuftrag, laden: ReturnType<typeof zeigeLaden>): Promise<{ world: World; antwort: Extract<WeltAntwort, { type: "fertig" }> } | null> {
-  return new Promise((resolve) => {
+function ladeWelt(auftrag: WeltAuftrag, laden: Ladeanzeige): Promise<{ world: World; antwort: Extract<WeltAntwort, { type: "fertig" }> } | null> {
+  return starteBeaufsichtigt(laden, (v) => {
+    v.fortschritt(t("laden.datei"), 0);
     const worker = new Worker(new URL("./world/worker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (e: MessageEvent<WeltAntwort>) => {
       const m = e.data;
-      if (m.type === "fortschritt") laden.setze(t(m.schritt), m.anteil);
-      else {
+      if (m.type === "fortschritt") v.fortschritt(t(m.schritt), m.anteil);
+      else if (m.type === "fertig") {
         worker.terminate();
-        if (m.type === "fertig") resolve({ world: m.world, antwort: m });
-        else {
-          laden.fehler(m.key === "fehler.laden" ? t("fehler.laden", { grund: m.grund }) : t(m.key), () => void starteEinrichtung());
-          resolve(null);
-        }
-      }
+        v.fertig({ world: m.world, antwort: m });
+      } else v.fehler(m.key === "fehler.laden" ? t("fehler.laden", { grund: m.grund }) : t(m.key));
     };
-    worker.postMessage(auftrag, auftrag.quelle.art === "bytes" ? [auftrag.quelle.bytes] : []);
-  });
+    worker.onerror = worker.onmessageerror = () => v.ausfall();
+    // Eine eigene Datei wird kopiert, nicht übergeben: Ein neuer Versuch braucht sie noch
+    worker.postMessage(auftrag);
+    return () => worker.terminate();
+  }, () => void starteEinrichtung());
+}
+
+/**
+ * Startet die Simulation, solange das Ladefenster noch offen ist, und wartet auf ihren ersten Statuswert. Fällt sie aus,
+ * hat das Spiel noch nicht begonnen: Es wird nichts gespeichert, der vorhandene Spielstand bleibt, wie er ist.
+ */
+function ladeSimulation(laden: Ladeanzeige, onStatus: (s: SimStatus) => void): Promise<Simulation | null> {
+  return starteBeaufsichtigt(laden, (v) => {
+    v.fortschritt(t("laden.simulation"), 0.96);
+    const sim = startSimulation((s) => (v.fertig(sim), onStatus(s)), () => v.ausfall());
+    return () => sim.stop();
+  }, () => void starteEinrichtung());
 }
 
 function zeigeHilfe(): void {
@@ -166,6 +180,12 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
   } else if ("werte" in wahl) spiel = neuesSpiel(wahl.werte, world, jetztCivil());
   else return;
 
+  // Simulations-Worker: bekommt das Straßennetz einmal und rechnet Linien ohne Netzzugriff (Kriterium 13). Er steht, bis unten das Tempo gesetzt wird
+  let beiStatus: ((s: SimStatus) => void) | null = null;
+  const sim = await ladeSimulation(laden, (s) => beiStatus?.(s));
+  if (!sim) return;
+  sim.setzeNetz(world.network, [(world.bbox[0] + world.bbox[2]) / 2, (world.bbox[1] + world.bbox[3]) / 2]);
+
   laden.setze(t("laden.karte"), 0.98);
   let linienUiRef: LinienUi | null = null;
   zeigeWelt(map, antwort.render, world.bbox, (s) => {
@@ -214,10 +234,9 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     if (sp.hofplan) schuetzeNachLaden(sp.hofplan.hof, geplanteBelegung(sp.hofplan, { gebaut, belegung: belegt, ctx: hofKontext }), hofKontext);
   }
 
-  // Simulations-Worker: bekommt das Straßennetz einmal und rechnet Linien ohne Netzzugriff (Kriterium 13)
   const basisZeit = sp.zeit;
   let letzteStunde = Math.floor(basisZeit / 3600000);
-  const sim = startSimulation((s) => {
+  beiStatus = (s) => {
     zeilen.sim = t("status.simulation", { ticks: s.ticks, sekunden: s.gameSeconds.toFixed(1), tempo: s.speed });
     const jetzt = basisZeit + Math.floor(s.gameSeconds) * 1000;
     kopf.setzeZeit(jetzt);
@@ -229,8 +248,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     if (ereignisse.length || stunde !== letzteStunde) aktualisiereFenster();
     letzteStunde = stunde;
     zeigen();
-  });
-  sim.setzeNetz(world.network, [(world.bbox[0] + world.bbox[2]) / 2, (world.bbox[1] + world.bbox[3]) / 2]);
+  };
 
   const zeitsteuerung = new Zeitsteuerung(config.sim.speeds, config.sim.startSpeed);
   const kopf = baueKopfleiste(spiel.firma, world.gemeinde.region, world.bbox[1] < 0, {

@@ -285,6 +285,7 @@ Nach Kokos freigegebenem Plan vom 29.12.2026, je Schritt ein Commit mit Tests:
 6. Zu kleines Reststück: Bliebe nach einer neuen Platzgröße oder Aufstellung ein Teil unter dem Mindestmaß allein übrig, ist die Änderung gesperrt, mit eigenem Grund wie beim Teilabriss (A3d-13). Das gilt auch für Teile am Nachbarn, nicht für solche, die schon vorher allein standen.
    Zusatz zu 4: Ein Bau, Abriss oder Zukauf, durch den eine Fläche zerfällt, ist erlaubt, wenn jeder Bus und jede Ladestation an derselben Stelle einen gleichen Platz behält (A3d-17). Vorher war er gesperrt.
    Zusatz zum Laden: Die Suche nach der nächsten Straße für jeden Standort prüft nur noch die Nähe statt den ganzen Umkreis von 1.500 m. Das Ergebnis ist exakt dasselbe, der Weltaufbau für Norderstedt dauert deutlich kürzer.
+8. Hänger beim Start: Lässt sich der Programmteil für die Welt oder die Simulation nicht laden, zeigt das Ladefenster den Fehler mit "Erneut versuchen" (A3d-33). Nach 30 s ohne Fortschritt erscheint ein Hinweis mit demselben Knopf, das Laden läuft weiter.
 
 ## Merkposten für spätere Etappen
 

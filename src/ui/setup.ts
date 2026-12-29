@@ -151,35 +151,74 @@ function bestaetigeUeberschreiben(eltern: HTMLDialogElement): Promise<boolean> {
   });
 }
 
+export interface Ladeanzeige {
+  /** Zeigt den Fortschritt; ein Fehler oder Hinweis davor verschwindet. */
+  setze(text: string, anteil: number): void;
+  /** Hinweis unter dem laufenden Fortschritt, mit "Erneut versuchen". */
+  hinweis(text: string, erneut: () => void): void;
+  ohneHinweis(): void;
+  /** Fehler statt des Fortschritts, mit dem Weg zurück zur Einrichtung und, wenn es helfen kann, "Erneut versuchen". */
+  fehler(text: string, zurueck: () => void, erneut?: () => void): void;
+  schliessen(): void;
+}
+
 /** Ladeanzeige mit Fortschritt. */
-export function zeigeLaden(): { setze(text: string, anteil: number): void; fehler(text: string, zurueck: () => void): void; schliessen(): void } {
+export function zeigeLaden(): Ladeanzeige {
   const text = h("p", { id: "laden-text", "aria-live": "polite" });
   const balken = h("progress", { max: 1, value: 0, "aria-labelledby": "laden-text" });
-  const dlg = h("dialog", { class: "dialog", "aria-labelledby": "laden-titel", "data-testid": "laden" }, h("h1", { id: "laden-titel", text: t("laden.titel") }), text, balken);
+  const dlg = h("dialog", { class: "dialog", "aria-labelledby": "laden-titel", "data-testid": "laden", tabindex: -1 }, h("h1", { id: "laden-titel", text: t("laden.titel") }), text, balken);
+  const hinweis = h("p", { role: "status", "aria-live": "polite", "data-testid": "laden-hinweis", hidden: true }), aktionen = h("div", { class: "aktionen", hidden: true });
+  dlg.append(hinweis, aktionen);
+  const schliessen = () => {
+    dlg.close();
+    dlg.remove();
+  };
+  /** Knöpfe unter der Anzeige. Der erste Klick nimmt sie weg, ein zweiter kann nichts doppelt starten. */
+  const zeigeKnoepfe = (...liste: { id: string; text: string; tun: () => void }[]) => {
+    const fokus = aktionen.contains(document.activeElement);
+    aktionen.replaceChildren(...liste.map(({ id, text, tun }, i) => {
+      const knopf = h("button", { type: "button", class: i === 0 ? "primaer" : "", "data-testid": `laden-${id}`, text });
+      knopf.addEventListener("click", () => {
+        zeigeKnoepfe();
+        tun();
+      });
+      return knopf;
+    }));
+    aktionen.hidden = !liste.length;
+    if (fokus && !liste.length) dlg.focus();
+  };
+  const ohneHinweis = () => {
+    hinweis.hidden = true;
+    hinweis.textContent = "";
+    zeigeKnoepfe();
+  };
+  const knopfErneut = (tun: () => void) => ({ id: "erneut", text: t("laden.erneut"), tun: () => (ohneHinweis(), tun()) });
   dlg.addEventListener("cancel", (e) => e.preventDefault());
   document.body.append(dlg);
   dlg.showModal();
   return {
     setze(s, anteil) {
+      ohneHinweis();
+      text.removeAttribute("role");
       text.textContent = s;
+      balken.hidden = false;
       balken.value = anteil;
     },
-    fehler(s, zurueck) {
+    hinweis(s, erneut) {
+      hinweis.hidden = false;
+      hinweis.textContent = s;
+      zeigeKnoepfe(knopfErneut(erneut));
+    },
+    ohneHinweis,
+    fehler(s, zurueck, erneut) {
+      ohneHinweis();
       text.textContent = s;
       text.setAttribute("role", "alert");
-      balken.remove();
-      const knopf = h("button", { type: "button", class: "primaer", text: t("fehler.zurueck") });
-      knopf.addEventListener("click", () => {
-        dlg.close();
-        dlg.remove();
-        zurueck();
-      });
-      dlg.append(h("div", { class: "aktionen" }, knopf));
-      knopf.focus();
+      balken.hidden = true;
+      const weg = { id: "zurueck", text: t("fehler.zurueck"), tun: () => (schliessen(), zurueck()) };
+      zeigeKnoepfe(...(erneut ? [knopfErneut(erneut)] : []), weg);
+      aktionen.querySelector("button")!.focus();
     },
-    schliessen() {
-      dlg.close();
-      dlg.remove();
-    },
+    schliessen,
   };
 }

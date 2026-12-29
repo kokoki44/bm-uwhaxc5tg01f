@@ -58,6 +58,8 @@ export interface Config {
   stops: StopsConfig;
   demand: DemandConfig;
   world: { teilungAbEinwohnern: number };
+  /** Kommt beim Laden so lange kein Fortschritt, bietet das Ladefenster einen neuen Versuch an (A3d-33). */
+  start: { hinweisOhneFortschrittS: number };
   setup: {
     startkapitalStandard: number;
     startkapitalMin: number;
@@ -381,6 +383,7 @@ export function validateConfig(c: unknown): Config {
   if (!cfg.stops || !(cfg.stops.fangradiusM > 0)) bad("stops.fangradiusM");
   if (!cfg.demand || !(cfg.demand.zellgroesseM > 0) || !(cfg.demand.wohnflaecheProEinwohnerM2 > 0)) bad("demand");
   if (!(cfg.world?.teilungAbEinwohnern > 0)) bad("world.teilungAbEinwohnern");
+  if (!(cfg.start?.hinweisOhneFortschrittS > 0)) bad("start.hinweisOhneFortschrittS");
   if (!cfg.setup || !(cfg.setup.startkapitalMin > 0)) bad("setup");
   if (!(cfg.storage?.saveVersion >= 1)) bad("storage.saveVersion");
   if (!cfg.storage.databaseName || !cfg.storage.indexedDbStore) bad("storage.*");
