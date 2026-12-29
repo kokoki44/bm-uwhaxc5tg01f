@@ -3,6 +3,15 @@ import type { Rechteck, Seite } from "./rechteck";
 /** Aufstellung der Busse auf einer Stellplatzfläche, bezogen auf die lange Seite der Fläche (A3d-9). */
 export type Aufstellung = "senkrecht" | "laengs";
 
+/** Richtung, in der die Reihen und Fahrgassen laufen: "x" von West nach Ost, "y" von Nord nach Süd. */
+export type Reihen = "x" | "y";
+
+/** Richtung der Reihen nach der langen Seite des Rechtecks (A3d-9); bei Quadraten gilt die Seite in x-Richtung als lange Seite. */
+export function reihenRichtung(r: { b: number; t: number }, aufstellung: Aufstellung): Reihen {
+  const langInX = r.b >= r.t;
+  return (aufstellung === "laengs") === langInX ? "y" : "x";
+}
+
 export interface FlaechenPlatz extends Rechteck {
   /** Anzeige: Reihe für Reihe ab Nordwest, ab 1 (A3d-11). */
   nr: number;
@@ -25,12 +34,13 @@ const EPS = 1e-9;
  * Muster einer Stellplatzfläche (A3d-9): Busse "senkrecht" oder "längs" zur langen Seite der Fläche, Gassen quer zu den
  * Bussen. Ab Nordwest Doppelreihen (Reihe, Gasse, Reihe), danach eine einzelne Reihe mit Gasse nur, wenn die Resttiefe
  * mindestens Platzlänge + Gasse ist. Plätze je Reihe = ⌊Gassenlänge / Platzbreite⌋. Deterministisch.
- * Bei quadratischen Flächen gilt die Seite in x-Richtung als lange Seite.
+ * Die Reihen laufen nach der langen Seite des Rechtecks; ein Verbund kann mit `reihen` die andere Richtung haben (A3d-9a).
  */
-export function stellflaechenMuster(r: Rechteck, platzKurzM: number, platzLangM: number, aufstellung: Aufstellung, gasseM: number): FlaechenMuster {
-  const langInX = r.b >= r.t;
-  // Busse längs zur langen Seite: Busachse entlang der langen Seite, die Tiefe (Stapelrichtung) ist die lange Seite
-  const tiefeInX = aufstellung === "laengs" ? langInX : !langInX;
+export function stellflaechenMuster(
+  r: Rechteck, platzKurzM: number, platzLangM: number, aufstellung: Aufstellung, gasseM: number, reihen: Reihen = reihenRichtung(r, aufstellung),
+): FlaechenMuster {
+  // Die Tiefe (Stapelrichtung, Busachse) liegt quer zu den Reihen
+  const tiefeInX = reihen === "y";
   const D = tiefeInX ? r.b : r.t, V = tiefeInX ? r.t : r.b;
   const L = platzLangM, K = platzKurzM, G = gasseM;
   // Bänder entlang der Tiefe u: Reihe oder Gasse; Reihen merken sich die Lage ihrer Gasse (vor oder hinter ihnen)

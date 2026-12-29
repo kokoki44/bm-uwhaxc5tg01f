@@ -2,7 +2,7 @@ import type { Bus } from "../catalog/katalog";
 import type { BetriebshofConfig, GrundstueckConfig } from "../config";
 import type { LonLat } from "../world/geo";
 import { enthaelt, flaecheM2, kontakt, kurzLang, ueberlappt, type Rechteck, type Seite } from "./rechteck";
-import type { Aufstellung } from "./stellflaeche";
+import type { Aufstellung, Reihen } from "./stellflaeche";
 
 /** Alle Bauteile der Bauteiltabelle im Konzept. Alle sind von Anfang an baubar. */
 export const BAUTEIL_TYPEN = [
@@ -33,6 +33,11 @@ export interface Bauteil extends Rechteck {
   aufstellung?: Aufstellung;
   /** Angebautes Teil, das nicht verschmilzt, weil sich sonst belegte Plätze verschieben würden (A3d-17). */
   eigenstaendig?: boolean;
+  /**
+   * Nur bei der Stellplatzfläche: Richtung der Reihen ihres Verbunds, festgehalten, weil sich sonst belegte Plätze
+   * verschieben würden (A3d-17). Ein Teil allein folgt immer seiner eigenen langen Seite.
+   */
+  reihenFest?: Reihen;
 }
 
 /** Einstellungen einer Stellplatzfläche beim Bau. */
@@ -280,7 +285,7 @@ export function ladeHof(json: string | unknown): Betriebshof {
   const ids = new Set<number>();
   for (const b of o.bauteile) {
     if (!rechteck(b) || !BAUTEIL_TYPEN.includes(b.typ) || !zahl(b.id) || ids.has(b.id) || b.id >= o.naechsteId) throw new HofLadeFehler(`Bauteil ungültig: ${JSON.stringify(b)}`);
-    if (b.typ === "stellflaeche" && (!(zahl(b.platzKurzM) && b.platzKurzM! > 0) || !(zahl(b.platzLangM) && b.platzLangM! > 0) || !(b.aufstellung === "senkrecht" || b.aufstellung === "laengs")))
+    if (b.typ === "stellflaeche" && (!(zahl(b.platzKurzM) && b.platzKurzM! > 0) || !(zahl(b.platzLangM) && b.platzLangM! > 0) || !(b.aufstellung === "senkrecht" || b.aufstellung === "laengs") || !(b.reihenFest === undefined || b.reihenFest === "x" || b.reihenFest === "y")))
       throw new HofLadeFehler(`Stellplatzfläche ungültig: ${JSON.stringify(b)}`);
     ids.add(b.id);
   }
@@ -292,6 +297,7 @@ export function ladeHof(json: string | unknown): Betriebshof {
       ...(b.ladeleistungKw !== undefined ? { ladeleistungKw: b.ladeleistungKw } : {}),
       ...(b.typ === "stellflaeche" ? { platzKurzM: b.platzKurzM, platzLangM: b.platzLangM, aufstellung: b.aufstellung } : {}),
       ...(b.eigenstaendig ? { eigenstaendig: true } : {}),
+      ...(b.typ === "stellflaeche" && b.reihenFest ? { reihenFest: b.reihenFest } : {}),
     })),
     naechsteId: o.naechsteId,
   };

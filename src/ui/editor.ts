@@ -6,7 +6,7 @@ import {
 } from "../depot/hof";
 import { kontakt, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, planeAbriss, planeFlaechenAenderung, trenneTeile, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, planeAbriss, planeFlaechenAenderung, wendeSchutzAn, type Belegung, type PlatzRef, type Schutz } from "../fleet/plaetze";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung } from "../depot/stellflaeche";
 import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
@@ -240,6 +240,12 @@ export function oeffneEditor(k: EditorKontext): void {
     meldung.textContent = ok ? text : t("zeichen.warnung", { text });
   }
 
+  /** Hinweise zu den Merkmalen, die belegte Plätze schützen (A3d-17). */
+  const schutzTexte = (s: Partial<Schutz>): string[] => [
+    ...(s.getrennt?.length ? [t("editor.nichtVerschmolzen.belegt")] : []),
+    ...(s.fest ? [t("editor.reihenFest")] : []),
+  ];
+
   function versucheBau(r: { x: number; y: number; b: number; t: number }) {
     if (werkzeug === "auswahl") return;
     // Belegte Plätze bleiben: Verschöbe der Bau welche, bleiben Teile eigenständig (A3d-17); unter dem Mindestmaß nur, wenn er verschmilzt (A3d-19)
@@ -249,9 +255,7 @@ export function oeffneEditor(k: EditorKontext): void {
       melde(t(`editor.baufehler.${e.fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang) }));
       return;
     }
-    if (e.getrennt?.length) {
-      melde(`${t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) })} ${t("editor.nichtVerschmolzen.belegt")}`, true);
-    } else melde(t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), true);
+    melde([t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), ...schutzTexte(e)].join(" "), true);
     ausgewaehlt = e.bauteil.id;
     aenderung();
   }
@@ -380,13 +384,13 @@ export function oeffneEditor(k: EditorKontext): void {
         const bus = k.spiel.fuhrpark.busse.find((x) => x.id === busId);
         if (bus) bus.platz = platz;
       }
-      // Flächen, die durch den Abriss verschmelzen und belegte Plätze verschieben würden, bleiben getrennt (A3d-17)
-      trenneTeile(hof, plan.getrennt);
+      // Flächen, die durch den Abriss verschmelzen oder ihre Reihen drehen und belegte Plätze verschieben würden, bleiben, wie sie sind (A3d-17)
+      wendeSchutzAn(hof, plan);
       const e = abreissen(hof, k.spiel, b.id, cfg);
       const texte = [t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e ?? 0) })];
       const n = anzahlUmgesetzt(plan.umzug, belegt);
       if (n) texte.push(n === 1 ? t("editor.umgesetztEins") : t("editor.umgesetzt", { n }));
-      if (plan.getrennt.length) texte.push(t("editor.nichtVerschmolzen.belegt"));
+      texte.push(...schutzTexte(plan));
       melde(texte.join(" "), true);
       ausgewaehlt = null;
       aenderung();

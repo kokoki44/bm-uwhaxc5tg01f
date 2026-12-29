@@ -1,11 +1,13 @@
 import type { BetriebshofConfig } from "../config";
 import { analysiereHof, hallenPlaetzeImVerbund, type HofAnalyse } from "../depot/analyse";
 import {
-  bauen, passtBus, platzbedarf, unterMindestmass, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
+  bauen, passtBus, platzbedarf, unterMindestmass, type Bauteil, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
   type HofKontext, type Kasse,
 } from "../depot/hof";
 import type { Rechteck } from "../depot/rechteck";
+import type { Reihen } from "../depot/stellflaeche";
 import { SEITEN, seitenTiefe, ueberlappt } from "../depot/rechteck";
+import type { Verbund } from "../depot/verbund";
 
 /**
  * Platz eines Busses im Betriebshof: ein Stellplatz (ein Bus) oder ein Platz in einer Halle. In der Halle ist `id` ein
@@ -128,9 +130,30 @@ export function trenneTeile(hof: Betriebshof, ids: readonly number[]): void {
   for (const b of hof.bauteile) if (ids.includes(b.id)) b.eigenstaendig = true;
 }
 
-/** Kopie des Hofs mit zusätzlich getrennten Teilen. */
-function mitGetrennten(hof: Betriebshof, ids: readonly number[]): Betriebshof {
-  return { ...hof, bauteile: hof.bauteile.map((b) => (ids.includes(b.id) ? { ...b, eigenstaendig: true } : b)) };
+/** Merkmale, die belegte Plätze an ihrer Stelle halten (A3d-17). Bau, Abriss und Laden wenden sie mit `wendeSchutzAn` an. */
+export interface Schutz {
+  /** Teile, die eigenständig werden. */
+  getrennt: number[];
+  /** Teile, deren Verbund die Richtung seiner Reihen behält; fehlt, wenn es keine gibt. */
+  fest?: Map<number, Reihen>;
+}
+
+export function wendeSchutzAn(hof: Betriebshof, schutz: Schutz): void {
+  trenneTeile(hof, schutz.getrennt);
+  for (const b of hof.bauteile) if (schutz.fest?.has(b.id)) b.reihenFest = schutz.fest.get(b.id);
+}
+
+/** Kopie des Hofs mit den Merkmalen. */
+function mitSchutz(hof: Betriebshof, schutz: Schutz): Betriebshof {
+  const probe = { ...hof, bauteile: hof.bauteile.map((b) => ({ ...b })) };
+  wendeSchutzAn(probe, schutz);
+  return probe;
+}
+
+/** Merkmale mehrerer Verbünde zusammen. */
+function vereint(teile: readonly Schutz[]): Schutz {
+  const fest = new Map(teile.flatMap((s) => [...(s.fest ?? [])]));
+  return { getrennt: teile.flatMap((s) => s.getrennt), ...(fest.size ? { fest } : {}) };
 }
 
 /** Auswahlen aus den Kandidaten, die wenigsten Teile zuerst: eins, zwei, alle bis auf eins, alle. */
@@ -143,84 +166,118 @@ function* auswahlen(ids: readonly number[]): Generator<number[]> {
 }
 
 /**
- * Teile, die eigenständig werden müssen, damit alle Busse ihren Platz behalten (A3d-17). `hof` ist der Hof nach der
- * Änderung, er wird nicht verändert. Leere Liste: kein Schutz nötig; null: keine Trennung hilft. Ein neues Teil
- * (`neuId`) wird zuerst versucht, danach die Teile der Verbünde, auf denen ein Bus seinen Platz verlöre, jüngste
- * zuerst. Bestehende Teile dürfen dadurch nicht einzeln unter dem Mindestmaß stehen (A3d-19).
+ * Merkmale, mit denen alle Busse ihren Platz behalten (A3d-17). `hof` ist der Hof nach der Änderung, er wird nicht
+ * verändert. Leere Liste ohne `fest`: kein Schutz nötig; null: nichts hilft.
+ * Je Verbund, auf dem ein Bus seinen Platz verlöre, gibt es zwei Wege: Die Reihen einer Stellplatzfläche bleiben in der
+ * anderen Richtung (sie bleibt verschmolzen), oder Teile werden eigenständig, so wenige wie möglich. Es gilt der Weg mit
+ * mehr erreichbaren Flächenplätzen, bei Gleichstand bleibt die Fläche verschmolzen. Hilft das nicht allen, werden Teile
+ * über alle diese Verbünde hinweg getrennt. Eigenständig wird zuerst ein neues Teil (`neuId`), danach die jüngsten.
+ * Bestehende Teile dürfen dadurch nicht einzeln unter dem Mindestmaß stehen (A3d-19).
  */
 export function schuetzeBelegte(
   hof: Betriebshof, belegung: Belegung[], ctx: HofKontext, neuId?: number,
   ok: (probe: Betriebshof) => boolean = (probe) => alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), belegung, ctx.cfg),
-): number[] | null {
-  if (!belegung.length || ok(hof)) return [];
+): Schutz | null {
+  if (!belegung.length || ok(hof)) return { getrennt: [] };
   const a = analysiereHof(hof, ctx);
-  const teile = new Set<number>();
+  const betroffen = new Set<Verbund>();
   for (const b of belegung) {
     const v = a.verbundVon.get(b.platz.id);
-    if (v && v.teile.length > 1 && !platzFrei(hof, a, belegung, b.mass, b.platz, ctx.cfg, b.busId)) for (const id of v.teile) teile.add(id);
+    if (v && v.teile.length > 1 && !platzFrei(hof, a, belegung, b.mass, b.platz, ctx.cfg, b.busId)) betroffen.add(v);
   }
   const neu = hof.bauteile.find((b) => b.id === neuId);
-  const kandidaten = [...teile].filter((id) => id !== neuId).sort((p, q) => q - p);
-  if (neu && ctx.cfg.verbundTypen.includes(neu.typ)) kandidaten.unshift(neu.id);
   // Bestehende Teile unter dem Mindestmaß müssen verschmolzen bleiben; das neue Teil prüft `baueMitBelegung` selbst
   const klein = hof.bauteile.filter((b) => b.id !== neuId && (a.verbundVon.get(b.id)?.teile.length ?? 0) > 1 && unterMindestmass(b.typ, b, ctx));
-  for (const ids of auswahlen(kandidaten)) {
-    const probe = mitGetrennten(hof, ids);
-    if (klein.length) {
-      const nachher = analysiereHof(probe, ctx).verbundVon;
-      if (klein.some((b) => nachher.get(b.id)!.teile.length < 2)) continue;
+  const trennung = (teile: readonly number[], hilft: (probe: Betriebshof) => boolean): Schutz | null => {
+    const kandidaten = teile.filter((id) => id !== neuId).sort((p, q) => q - p);
+    if (neu && ctx.cfg.verbundTypen.includes(neu.typ)) kandidaten.unshift(neu.id);
+    for (const getrennt of auswahlen(kandidaten)) {
+      const probe = mitSchutz(hof, { getrennt });
+      if (klein.length) {
+        const nachher = analysiereHof(probe, ctx).verbundVon;
+        if (klein.some((b) => nachher.get(b.id)!.teile.length < 2)) continue;
+      }
+      if (hilft(probe)) return { getrennt };
     }
-    if (ok(probe)) return ids;
+    return null;
+  };
+  const erreichbar = (s: Schutz) => analysiereHof(mitSchutz(hof, s), ctx).summe.flaechenplaetze;
+  const jeVerbund = [...betroffen].map((v): Schutz | null => {
+    // Bei mehreren Verbünden zählen hier nur die Busse auf diesem, alle zusammen prüft `ok` am Ende
+    const drauf = belegung.filter((b) => v.teile.includes(b.platz.id));
+    const hilft = betroffen.size === 1 ? ok : (probe: Betriebshof) => alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), drauf, ctx.cfg);
+    const reihen = a.flaechen.get(v.id)?.reihen;
+    const halten: Schutz | null = reihen ? { getrennt: [], fest: new Map(v.teile.map((id) => [id, reihen === "x" ? "y" : "x"])) } : null;
+    const trennen = trennung(v.teile, hilft);
+    // Festhalten zählt nur, wenn die Fläche dabei verschmolzen bleibt; sonst zerfiele sie, ohne dass ein Teil es sagt
+    const probe = halten && mitSchutz(hof, halten);
+    if (!probe || analysiereHof(probe, ctx).verbundVon.get(v.id)!.teile.length < v.teile.length || !hilft(probe)) return trennen;
+    return trennen && erreichbar(trennen) > erreichbar(halten) ? trennen : halten;
+  });
+  if (betroffen.size === 1) return jeVerbund[0];
+  if (jeVerbund.length && jeVerbund.every((s) => s !== null)) {
+    const alle = vereint(jeVerbund);
+    if (ok(mitSchutz(hof, alle))) return alle;
   }
-  return null;
+  return trennung([...betroffen].flatMap((v) => v.teile), ok);
 }
 
 /**
  * Schutz nach dem Laden eines Spielstands (A3d-17): Rechnet das Spiel Anschluss oder Verschmelzen heute anders als beim
- * Speichern, behalten die Busse ihren Platz, indem Teile eigenständig werden. Busse, denen das nicht hilft, bleiben
- * außer Betracht und verhindern den Schutz der übrigen nicht. Liefert die neu getrennten Teile.
+ * Speichern, behalten die Busse ihren Platz, indem Reihen festgehalten oder Teile eigenständig werden. Busse, denen das
+ * nicht hilft, bleiben außer Betracht und verhindern den Schutz der übrigen nicht. Liefert die neu getrennten Teile.
  */
 export function schuetzeNachLaden(hof: Betriebshof, belegung: Belegung[], ctx: HofKontext): number[] {
   if (!belegung.length) return [];
-  let getrennt = schuetzeBelegte(hof, belegung, ctx);
-  if (!getrennt) {
+  let schutz = schuetzeBelegte(hof, belegung, ctx);
+  if (!schutz) {
     // Nicht alle sind zu schützen: Busse mit gültigem Platz zuerst, dann jeden weiteren, der sich dazu schützen lässt
     const a = analysiereHof(hof, ctx);
     const hatPlatz = (b: Belegung) => platzFrei(hof, a, belegung, b.mass, b.platz, ctx.cfg, b.busId);
     const geschuetzt = belegung.filter(hatPlatz);
-    getrennt = [];
+    schutz = { getrennt: [] };
     for (const b of belegung.filter((x) => !hatPlatz(x))) {
-      const ids = schuetzeBelegte(hof, [...geschuetzt, b], ctx);
-      if (ids) (geschuetzt.push(b), (getrennt = ids));
+      const s = schuetzeBelegte(hof, [...geschuetzt, b], ctx);
+      if (s) (geschuetzt.push(b), (schutz = s));
     }
   }
-  trenneTeile(hof, getrennt);
-  return getrennt;
+  wendeSchutzAn(hof, schutz);
+  return schutz.getrennt;
 }
 
 /**
  * Bauen im Editor mit Schutz der belegten Plätze (A3d-17), für jeden Bauteiltyp: Auch ein Fahrweg kann Flächen
- * verschmelzen lassen. Verlöre ein Bus seinen Platz, bleiben Teile eigenständig, zuerst das neue; hilft das nicht, wird
- * nicht gebaut. Busse, die schon vorher keinen gültigen Platz hatten, zählen dabei nicht. Ein Teil unter dem Mindestmaß
+ * verschmelzen lassen oder ihre Reihen drehen. Verlöre ein Bus seinen Platz, schützt `schuetzeBelegte`; hilft das nicht,
+ * wird nicht gebaut. Busse, die schon vorher keinen gültigen Platz hatten, zählen dabei nicht. Ein Teil unter dem Mindestmaß
  * wird nur gebaut, wenn es tatsächlich mit einem Nachbarn verschmilzt (A3d-19; Regression Prüfung 3d, B4). Geprüft wird
- * an einer Kopie des Hofs; erst dann wird gebaut und abgebucht. `getrennt` nennt alle Teile, die eigenständig wurden.
+ * an einer Kopie des Hofs; erst dann wird gebaut und abgebucht. `getrennt` und `fest` nennen die neuen Merkmale.
  */
 export function baueMitBelegung(
   hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechteck, belegung: Belegung[], ctx: HofKontext, flaeche?: FlaechenWahl,
-): BauErgebnis & { eigenstaendig?: boolean; getrennt?: number[] } {
+): BauErgebnis & { eigenstaendig?: boolean } & Partial<Schutz> {
   const probe = structuredClone(hof);
   const p = bauen(probe, { kontostandEur: kasse.kontostandEur }, typ, r, ctx, flaeche);
   if (!p.ok) return p;
   const vorher = belegung.length ? analysiereHof(hof, ctx) : null;
   const gueltige = vorher ? belegung.filter((b) => platzFrei(hof, vorher, belegung, b.mass, b.platz, ctx.cfg, b.busId)) : [];
-  const getrennt = schuetzeBelegte(probe, gueltige, ctx, p.bauteil.id);
-  if (!getrennt) return { ok: false, fehler: "belegterPlatz" };
-  trenneTeile(probe, getrennt);
+  const schutz = schuetzeBelegte(probe, gueltige, ctx, p.bauteil.id);
+  if (!schutz) return { ok: false, fehler: "belegterPlatz" };
+  wendeSchutzAn(probe, schutz);
   if (unterMindestmass(typ, r, ctx) && (analysiereHof(probe, ctx).verbundVon.get(p.bauteil.id)?.teile.length ?? 0) < 2) return { ok: false, fehler: "zuKlein" };
   const e = bauen(hof, kasse, typ, r, ctx, flaeche);
   if (!e.ok) return e;
-  trenneTeile(hof, getrennt);
-  return { ...e, eigenstaendig: getrennt.includes(e.bauteil.id), getrennt };
+  wendeSchutzAn(hof, schutz);
+  return { ...e, eigenstaendig: schutz.getrennt.includes(e.bauteil.id), ...schutz };
+}
+
+/**
+ * Teil einer Stellplatzfläche mit neuen Einstellungen. Festgehaltene Reihen gelten nur für die bisherigen, sonst bliebe
+ * eine andere Aufstellung ohne Wirkung; dieselbe Wahl ändert nichts.
+ */
+function mitWahl(b: Bauteil, wahl: FlaechenWahl): Bauteil {
+  const { reihenFest, ...rest } = b;
+  const gleicheWahl = b.platzKurzM === wahl.platzKurzM && b.platzLangM === wahl.platzLangM && b.aufstellung === wahl.aufstellung;
+  return { ...rest, ...wahl, ...(gleicheWahl && reihenFest ? { reihenFest } : {}) };
 }
 
 /**
@@ -231,9 +288,13 @@ export function aendereFlaeche(hof: Betriebshof, bauteilId: number, wahl: Flaech
   const a = analysiereHof(hof, ctx);
   const v = a.verbundVon.get(bauteilId);
   if (!v || v.typ !== "stellflaeche") return false;
-  const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? { ...b, ...wahl } : b)) };
+  const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl) : b)) };
   if (belegung.length && !alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), belegung, ctx.cfg)) return false;
-  for (const b of hof.bauteile) if (v.teile.includes(b.id)) Object.assign(b, wahl);
+  for (const b of hof.bauteile) {
+    if (!v.teile.includes(b.id)) continue;
+    if (!mitWahl(b, wahl).reihenFest) delete b.reihenFest;
+    Object.assign(b, wahl);
+  }
   return true;
 }
 
@@ -257,7 +318,7 @@ export function planeFlaechenAenderung(
   const a = analysiereHof(hof, ctx);
   const v = a.verbundVon.get(bauteilId);
   if (!v || v.typ !== "stellflaeche") return null;
-  const n = analysiereHof({ ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? { ...b, ...wahl } : b)) }, ctx);
+  const n = analysiereHof({ ...hof, bauteile: hof.bauteile.map((b) => (v.teile.includes(b.id) ? mitWahl(b, wahl) : b)) }, ctx);
   const zaehle = (an: HofAnalyse, ids: number[]): PlatzZahl => {
     const flaechen = [...new Set(ids.map((id) => an.verbundVon.get(id)!.id))].map((id) => an.flaechen.get(id)!);
     return { alle: flaechen.reduce((s, f) => s + f.muster.plaetze.length, 0), erreichbar: flaechen.reduce((s, f) => s + f.erreichbar, 0) };
@@ -358,16 +419,15 @@ export function anzahlUmgesetzt(umzug: Map<number, PlatzRef>, belegung: Belegung
   }).length;
 }
 
-/** Abriss mit allen Folgen für die Busse: neue Plätze je Bus (A3d-18, A3d-11) und Teile, die eigenständig werden (A3d-17). */
-export interface AbrissPlan {
+/** Abriss mit allen Folgen für die Busse: neue Plätze je Bus (A3d-18, A3d-11) und Merkmale zum Schutz der übrigen (A3d-17). */
+export interface AbrissPlan extends Schutz {
   umzug: Map<number, PlatzRef>;
-  getrennt: number[];
 }
 
 /**
  * Plant den Abriss eines Bauteils, ohne den Hof zu ändern; null, wenn danach ein Bus keinen gültigen Platz mehr hätte
  * (A3-22, A3d-13, A3d-18). Verschmelzen durch den Abriss andere Flächen (zum Beispiel, wenn eine L-Form zum Rechteck
- * wird), bleiben sie getrennt, soweit belegte Plätze das brauchen (A3d-17).
+ * wird) oder drehen sich ihre Reihen, bleiben sie, wie sie sind, soweit belegte Plätze das brauchen (A3d-17).
  */
 export function planeAbriss(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): AbrissPlan | null {
   if (!belegung.length) return { umzug: new Map(), getrennt: [] };
@@ -386,8 +446,8 @@ export function planeAbriss(hof: Betriebshof, bauteilId: number, belegung: Beleg
   const verbundVon = analysiereHof(hof, ctx).verbundVon;
   const unbeteiligt = belegung.filter((b) => verbundVon.get(b.platz.id) !== verbundVon.get(bauteilId));
   if (!unbeteiligt.length) return null;
-  const getrennt = schuetzeBelegte(rest, unbeteiligt, ctx, undefined, (probe) => umzuege(probe) !== null);
-  return getrennt && { umzug: umzuege(mitGetrennten(rest, getrennt))!, getrennt };
+  const schutz = schuetzeBelegte(rest, unbeteiligt, ctx, undefined, (probe) => umzuege(probe) !== null);
+  return schutz && { umzug: umzuege(mitSchutz(rest, schutz))!, ...schutz };
 }
 
 /** Darf das Bauteil abgerissen werden? Nein, wenn danach ein Bus keinen gültigen Platz mehr hätte (A3-22, A3d-13, A3d-18). */

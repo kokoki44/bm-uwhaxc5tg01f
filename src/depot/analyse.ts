@@ -4,7 +4,7 @@ import {
   type Bauteil, type BauteilTyp, type Betriebshof, type BusMass, type HofKontext,
 } from "./hof";
 import { kontakt, randSeite, SEITEN, seitenLaenge, seitenTiefe, vereinige, type Kontakt, type Rechteck, type Seite } from "./rechteck";
-import { stellflaechenMuster, type Aufstellung, type FlaechenMuster } from "./stellflaeche";
+import { reihenRichtung, stellflaechenMuster, type Aufstellung, type FlaechenMuster, type Reihen } from "./stellflaeche";
 import { beruehrenSich, bildeVerbuende, bildenRechteck, umriss, type Verbund } from "./verbund";
 
 const EPS = 1e-9;
@@ -18,6 +18,8 @@ export interface FlaechenInfo {
   /** Verbund-Id (kleinste Bauteil-Id). */
   id: number;
   rechteck: Rechteck;
+  /** Richtung der Reihen, beim Verbund nach der Wahl aus A3d-9a. */
+  reihen: Reihen;
   muster: FlaechenMuster;
   /** Je Gasse: liegen an mindestens einem Ende über die ganze Gassenbreite erreichbare Tore oder Fahrwege? */
   angeschlossen: boolean[];
@@ -192,23 +194,35 @@ function gassenAnschluss(muster: FlaechenMuster, fahrErreichbar: readonly Bautei
 }
 
 /** Plätze im Muster und davon erreichbare Plätze (an einer angeschlossenen Gasse). */
-function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): { alle: number; erreichbar: number } {
-  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
+function flaechenPlaetze(r: Rechteck, e: Bauteil, fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig, reihen?: Reihen): { alle: number; erreichbar: number } {
+  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM, reihen);
   const an = gassenAnschluss(m, fahrErreichbar);
   return { alle: m.plaetze.length, erreichbar: m.plaetze.filter((pl) => an[pl.gasse].length > 0).length };
 }
 
 /**
- * Bilden Stellplatzflächen einen Verbund? Nur wenn die Teile zusammen genau ein Rechteck bilden (A3d-9a) und das Muster
- * über das ganze Rechteck mindestens so viele Plätze hat wie die Teile einzeln, gezählt sowohl alle Plätze als auch die
- * erreichbaren (A3d-3: die Kapazität sinkt nie; Regression Prüfung 3d, B1).
+ * Richtung der Reihen, mit der Stellplatzflächen einen Verbund bilden, oder null, wenn sie keinen bilden (A3d-9a). Die
+ * Teile müssen zusammen genau ein Rechteck sein. In Frage kommen die Richtung nach der langen Seite des Ganzen und die,
+ * die alle Teile einzeln schon haben. Das Muster über das ganze Rechteck braucht mindestens so viele Plätze wie die Teile
+ * einzeln, gezählt sowohl alle als auch die erreichbaren (A3d-3: die Kapazität sinkt nie; Regression Prüfung 3d, B1).
+ * Erfüllen beide das, gewinnt die mit mehr erreichbaren Plätzen, bei Gleichstand die der langen Seite.
+ * Festgehaltene Reihen (`reihenFest`, A3d-17) lassen nur ihre Richtung zu, auch für Teile ohne das Merkmal;
+ * widersprechen sich die Merkmale der Teile, gelten sie nicht.
  */
-function flaechenGruppeOk(g: Bauteil[], fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): boolean {
-  if (g[0].typ !== "stellflaeche") return true;
-  if (!bildenRechteck(g)) return false;
-  const ganz = flaechenPlaetze(umriss(g), g[0], fahrErreichbar, cfg);
+function verbundReihen(g: Bauteil[], fahrErreichbar: readonly Bauteil[], cfg: BetriebshofConfig): Reihen | null {
+  if (!bildenRechteck(g)) return null;
+  const ganz = umriss(g), e = g[0];
+  const fest = new Set(g.flatMap((b) => b.reihenFest ?? []));
+  const eigene = new Set(g.map((b) => reihenRichtung(b, b.aufstellung!)));
+  const kandidaten = fest.size === 1 ? fest : new Set([reihenRichtung(ganz, e.aufstellung!), ...(eigene.size === 1 ? eigene : [])]);
   const einzeln = g.map((b) => flaechenPlaetze(b, b, fahrErreichbar, cfg));
-  return ganz.alle >= einzeln.reduce((n, x) => n + x.alle, 0) && ganz.erreichbar >= einzeln.reduce((n, x) => n + x.erreichbar, 0);
+  const alle = einzeln.reduce((n, x) => n + x.alle, 0), erreichbar = einzeln.reduce((n, x) => n + x.erreichbar, 0);
+  let beste: { reihen: Reihen; erreichbar: number } | null = null;
+  for (const reihen of kandidaten) {
+    const p = flaechenPlaetze(ganz, e, fahrErreichbar, cfg, reihen);
+    if (p.alle >= alle && p.erreichbar >= erreichbar && (!beste || p.erreichbar > beste.erreichbar)) beste = { reihen, erreichbar: p.erreichbar };
+  }
+  return beste && beste.reihen;
 }
 
 /** Wie viele volle Felder a × b passen in das Rechteck (beide Ausrichtungen geprüft)? */
@@ -324,9 +338,9 @@ export function kapazitaetVon(b: Bauteil, zugang: Kontakt[], ctx: HofKontext): K
   }
 }
 
-/** Kapazität einer Stellplatzfläche: Plätze nach dem Muster (A3d-9) über das Rechteck r mit den Einstellungen von e. */
-export function flaechenKapazitaet(r: Rechteck, e: Bauteil, cfg: BetriebshofConfig): Kapazitaet {
-  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
+/** Kapazität einer Stellplatzfläche: Plätze nach dem Muster (A3d-9) über das Rechteck r mit den Einstellungen von e; `reihen` für einen Verbund (A3d-9a). */
+export function flaechenKapazitaet(r: Rechteck, e: Bauteil, cfg: BetriebshofConfig, reihen?: Reihen): Kapazitaet {
+  const m = stellflaechenMuster(r, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM, reihen);
   return { art: "stellflaeche", plaetze: m.plaetze.length, platzKurzM: e.platzKurzM!, platzLangM: e.platzLangM!, aufstellung: e.aufstellung! };
 }
 
@@ -397,9 +411,9 @@ export function groessere(a: Kapazitaet, b: Kapazitaet): Kapazitaet {
 
 /**
  * Rechnung über den ganzen Verbund (A3d-4 bis A3d-6), oder null, wenn der Typ (noch) keine eigene Verbundrechnung hat;
- * dann gilt die Summe der Teile.
+ * dann gilt die Summe der Teile. `reihen`: Richtung der Reihen einer Stellplatzfläche (A3d-9a).
  */
-export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKontext, zugang: Map<number, Kontakt[]> = new Map()): Kapazitaet | null {
+export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKontext, zugang: Map<number, Kontakt[]> = new Map(), reihen?: Reihen): Kapazitaet | null {
   if (teile.length < 2) return null;
   const flaeche = teile.reduce((s, b) => s + b.b * b.t, 0);
   if (typ === "lager" || typ === "buero" || typ === "toilette" || typ === "kueche" || typ === "pausenraum") return raumKapazitaet(typ, flaeche, ctx.cfg);
@@ -408,7 +422,7 @@ export function verbundRechnung(typ: BauteilTyp, teile: Bauteil[], ctx: HofKonte
     const n = felderImVerbund(teile, bt.feldA!, bt.feldB!);
     return typ === "werkstatt" ? { art: "werkstatt", arbeitsplaetze: n } : { art: "tankstelle", zapfsaeulen: n };
   }
-  if (typ === "stellflaeche") return flaechenKapazitaet(umriss(teile), teile[0], ctx.cfg);
+  if (typ === "stellflaeche") return flaechenKapazitaet(umriss(teile), teile[0], ctx.cfg, reihen);
   if (typ === "halle") {
     const jeBauart: Record<string, number> = {};
     for (const [k, m] of Object.entries(groessterJeBauart(ctx.busse))) jeBauart[k] = verbundHallenPlaetze(teile, zugang, m, ctx.cfg);
@@ -637,7 +651,14 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
 
   const verbunden = new Set<number>(erreichbar);
   const klein = kleinsterBus(ctx.busse);
-  const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche, (g) => flaechenGruppeOk(g, fahrErreichbar, cfg));
+  // Gewählte Richtung der Reihen je Flächen-Verbund (Schlüssel: kleinste Id)
+  const reihenVon = new Map<number, Reihen>();
+  const { verbuende, von: verbundVon, getrennt: nichtVerschmolzen } = bildeVerbuende(alle, cfg, gleicheFlaeche, (g) => {
+    if (g[0].typ !== "stellflaeche") return true;
+    const reihen = verbundReihen(g, fahrErreichbar, cfg);
+    if (reihen) reihenVon.set(g[0].id, reihen);
+    return reihen !== null;
+  });
   for (const b of alle) {
     const zug = zugang.get(b.id) ?? [];
     if (BUSPLATZ.includes(b.typ)) {
@@ -678,11 +699,12 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const teile = v.teile.map((id) => alle.find((b) => b.id === id)!);
     const rechteck = umriss(teile);
     const e = teile[0];
-    const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM);
+    const reihen = reihenVon.get(v.id) ?? reihenRichtung(rechteck, e.aufstellung!);
+    const muster = stellflaechenMuster(rechteck, e.platzKurzM!, e.platzLangM!, e.aufstellung!, cfg.stellflaeche.gassenbreiteM, reihen);
     const anschlussAn = gassenAnschluss(muster, fahrErreichbar);
     const angeschlossen = anschlussAn.map((x) => x.length > 0);
     const erreichbar = muster.plaetze.filter((pl) => angeschlossen[pl.gasse]).length;
-    flaechen.set(v.id, { id: v.id, rechteck, muster, angeschlossen, anschlussAn, erreichbar });
+    flaechen.set(v.id, { id: v.id, rechteck, reihen, muster, angeschlossen, anschlussAn, erreichbar });
     if (erreichbar > 0) {
       for (const id of v.teile) verbunden.add(id);
       if (angeschlossen.some((x) => !x)) warnungen.push({ code: "gasseOhneAnschluss", bauteil: v.id });
@@ -737,7 +759,7 @@ export function analysiereHof(hof: Betriebshof, ctx: HofKontext): HofAnalyse {
     const mitVerbindung = teile.filter((b) => verbunden.has(b.id));
     const summeTeile = summeDerTeile((mitVerbindung.length ? mitVerbindung : teile).map((b) => kapazitaet.get(b.id)!));
     // Teilweise verbundene Verbünde zählen nur ihre verbundenen Teile; ganz verbundene oder ganz unverbundene rechnen über den Verbund
-    const ganz = mitVerbindung.length === teile.length || mitVerbindung.length === 0 ? verbundRechnung(v.typ, teile, ctx, zugang) : null;
+    const ganz = mitVerbindung.length === teile.length || mitVerbindung.length === 0 ? verbundRechnung(v.typ, teile, ctx, zugang, flaechen.get(v.id)?.reihen) : null;
     verbundKapazitaet.set(v.id, ganz ? groessere(ganz, summeTeile) : summeTeile);
   }
 

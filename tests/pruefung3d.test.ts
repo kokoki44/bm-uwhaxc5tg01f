@@ -5,7 +5,7 @@ import { abreissen, bauen, busMasseAusKatalog, groessterJeBauart, ladeHof, laeng
 import type { Rechteck } from "../src/depot/rechteck";
 import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, wendeSchutzAn, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -218,13 +218,16 @@ describe("Schutz belegter Plätze bei jeder Änderung am Hof (A3d-17, Korrektur 
     expect(h.bauteile.some((x) => x.eigenstaendig)).toBe(false);
     const plan = planeAbriss(h, d.id, belegt, ctx)!;
     expect(plan.umzug.size).toBe(0);
-    expect(plan.getrennt).toEqual([b.id]);
+    // Kokos Entscheidung zu Schritt 8: A und B verschmelzen, ihre Reihen bleiben von Nord nach Süd (33 statt einzeln 22 Plätze)
+    expect(plan.getrennt).toEqual([]);
+    expect([...plan.fest!]).toEqual([[a.id, "y"], [b.id, "y"]]);
     // So reißt der Editor ab: Merkmale setzen, dann das Teil entfernen
-    trenneTeile(h, plan.getrennt);
+    wendeSchutzAn(h, plan);
     abreissen(h, k, d.id, cfg);
     const an = analysiereHof(h, ctx);
     expect(alleBusseHabenPlatz(h, an, belegt, cfg)).toBe(true);
-    expect(an.verbundVon.get(a.id)!.teile).toEqual([a.id]);
+    expect(an.verbundVon.get(a.id)!.teile).toEqual([a.id, b.id]);
+    expect(an.flaechen.get(a.id)!.erreichbar).toBe(33);
     // ohne Bus auf A oder B wird nichts getrennt
     const frei = lForm();
     expect(planeAbriss(frei.h, frei.d.id, [], ctx)).toEqual({ umzug: new Map(), getrennt: [] });
@@ -418,6 +421,8 @@ describe("Fehler 2: Teilabriss, Busse auf dem Rest rücken auf den nächsten fre
 
   it("der Rest zerfällt in zwei Flächen: alle 22 Plätze lassen sich füllen, 23 Busse nicht", () => {
     const { h, teile: [a, m, c] } = reihe(3);
+    // Frei gewählt liefen die Reihen seit Schritt 8 von Nord nach Süd (55 statt 52 Plätze); der Test braucht das Muster von `reihe`
+    for (const x of [a, m, c]) x.reihenFest = "x";
     const aufA = plaetzeZwischen(20, 50), aufC = plaetzeZwischen(80, 110);
     expect([aufA.length, aufC.length]).toEqual([16, 16]);
     // 16 Busse auf A, 6 auf C: Fünf Busse müssen von A nach C wechseln, erst dann passen alle
@@ -505,6 +510,245 @@ describe("Fehler 3: Platzgröße oder Aufstellung ändern, Plätze vorher und na
   it("andere Bauteile haben keine Platzgröße", () => {
     const { h } = mit([]);
     expect(planeFlaechenAenderung(h, h.bauteile[0].id, GROSS, ctx)).toBeNull();
+  });
+});
+
+describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach der Abnahme von 3d)", () => {
+  const STANDARD: FlaechenWahl = { platzKurzM: 3.45, platzLangM: 15, aufstellung: "senkrecht" };
+  type Seiten = { n?: boolean; w?: boolean; s?: boolean };
+  /** Fahrweg im Westen der Flächen (x 16 bis 20), am Querweg im Norden angeschlossen. */
+  const WEST: Rechteck = { x: 16, y: 4, b: 4, t: 150 };
+  /**
+   * Tor im Nordwesten, Stammweg x 4 bis 8, Flächen ab (20, 10). Fahrwege liegen nur an den genannten Seiten der Flächen an.
+   * Der Weg im Norden reicht bis an die Flächen (y 4 bis 10), der im Süden liegt direkt unter ihnen.
+   */
+  function anlage(teile: Rechteck[], seiten: Seiten, wahl: FlaechenWahl = SOLO_PLATZ) {
+    const h = hof(200, 170), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 0, b: 4, t: 4 });
+    baue(h, k, "fahrweg", { x: 4, y: 0, b: 16, t: 4 });
+    baue(h, k, "fahrweg", { x: 4, y: 4, b: 4, t: 150 });
+    if (seiten.w) baue(h, k, "fahrweg", WEST);
+    if (seiten.n) baue(h, k, "fahrweg", { x: 20, y: 0, b: 60, t: 10 });
+    const f = teile.map((r) => baue(h, k, "stellflaeche", r, wahl));
+    const unten = Math.max(...teile.map((r) => r.y + r.t));
+    if (seiten.s) baue(h, k, "fahrweg", { x: seiten.w ? 20 : 8, y: unten, b: seiten.w ? 60 : 72, t: 4 });
+    return { h, k, f };
+  }
+  const uebereinander = (n: number): Rechteck[] => Array.from({ length: n }, (_, i) => ({ x: 20, y: 10 + 40 * i, b: 40, t: 40 }));
+  const nebeneinander: Rechteck[] = [{ x: 20, y: 10, b: 30, t: 40 }, { x: 50, y: 10, b: 30, t: 40 }];
+  /** Teile je Verbund und erreichbare Plätze des ganzen Hofs. */
+  const ergebnis = (h: Betriebshof) => {
+    const an = analysiereHof(h, ctx);
+    return [[...an.flaechen.keys()].map((id) => an.verbundVon.get(id)!.teile.length), an.summe.flaechenplaetze];
+  };
+  const alleDa = (h: Betriebshof, belegt: Belegung[]) => alleBusseHabenPlatz(h, analysiereHof(h, ctx), belegt, cfg);
+
+  it("40 × 40 übereinander, Fahrweg nur im Westen: eine Fläche mit 55 Plätzen, mit Standardplätzen 44", () => {
+    // Reihen von West nach Ost, Tiefe 80 m: 2 × 30,5 + 17 = 78 m, 5 Reihen zu 11; mit 15 m: 2 × 33,5 = 67 m, 4 Reihen zu 11
+    expect(ergebnis(anlage(uebereinander(2), { w: true }).h)).toEqual([[2], 55]);
+    expect(ergebnis(anlage(uebereinander(2), { w: true }, STANDARD).h)).toEqual([[2], 44]);
+  });
+
+  it("30 × 40 nebeneinander, Fahrweg nur im Süden: 33 statt 22 Plätze, bei beiden Platzgrößen", () => {
+    // Reihen von Nord nach Süd, Tiefe 60 m: 30,5 + 17 = 47,5 m, mit 15 m 33,5 + 18,5 = 52 m, je 3 Reihen zu 11
+    for (const w of [SOLO_PLATZ, STANDARD]) expect(ergebnis(anlage(nebeneinander, { s: true }, w).h)).toEqual([[2], 33]);
+  });
+
+  it("drei 40 × 40 übereinander, Fahrweg im Westen: eine Fläche mit 77 Plätzen", () => {
+    expect(ergebnis(anlage(uebereinander(3), { w: true }).h)).toEqual([[3], 77]);
+  });
+
+  it("Gegenproben: 30 × 40 nebeneinander mit Fahrweg im Westen bleibt bei 34, 40 × 40 übereinander mit Fahrweg im Süden bei 46", () => {
+    expect(ergebnis(anlage(nebeneinander, { w: true }).h)).toEqual([[2], 34]);
+    expect(ergebnis(anlage(uebereinander(2), { s: true }).h)).toEqual([[2], 46]);
+  });
+
+  it("die Baureihenfolge ändert nichts; Teile mit verschiedener eigener Ausrichtung kennen nur die der langen Seite des Ganzen", () => {
+    expect(ergebnis(anlage(uebereinander(3).reverse(), { w: true }).h)).toEqual([[3], 77]);
+    expect(ergebnis(anlage(nebeneinander.slice().reverse(), { s: true }).h)).toEqual([[2], 33]);
+    // 40 × 20 (Reihen von West nach Ost) über 40 × 60 (Reihen von Nord nach Süd): kein gemeinsamer Vorschlag, mit Weg im Westen
+    // hätte das Ganze (Reihen von Nord nach Süd) keinen erreichbaren Platz, die Teile bleiben getrennt
+    expect(ergebnis(anlage([{ x: 20, y: 10, b: 40, t: 20 }, { x: 20, y: 30, b: 40, t: 60 }], { w: true }).h)).toEqual([[1, 1], 11]);
+  });
+
+  it("Kapazität, Muster und Wege nutzen dieselbe Ausrichtung", () => {
+    const { h, f: [a] } = anlage(uebereinander(2), { w: true });
+    const an = analysiereHof(h, ctx);
+    expect(an.flaechen.get(a.id)!.muster.gassen.every((g) => g.b === 40 && g.t === 3.5)).toBe(true);
+    expect((an.verbundKapazitaet.get(a.id) as { plaetze: number }).plaetze).toBe(55);
+    expect(berechneWege(h, an, cfg).flaechenPlaetze.size).toBe(55);
+  });
+
+  it("alter Stand 40 × 40 übereinander mit Fahrweg im Westen und Süden, Bus belegt: beim Laden bleiben 46 Plätze und der Bus", () => {
+    const { h: neu, f: [a, b] } = anlage(uebereinander(2), { w: true, s: true });
+    expect(ergebnis(neu)).toEqual([[2], 55]);
+    // Bisherige Reihen von Nord nach Süd: Platz 2 bei (20, 13,45), ein Platz der zweiten Reihe im Teil b bei (37, 10 + 20 × 3,45)
+    for (const belegt of [[bus(1, 20, 13.45, a.id)], [bus(1, 20, 13.45, a.id), bus(2, 37, 79, a.id)]]) {
+      const h = ladeHof(serialisiereHof(neu));
+      expect(alleDa(h, belegt)).toBe(false);
+      expect(schuetzeNachLaden(h, belegt, ctx)).toEqual([]);
+      expect(h.bauteile.filter((x) => x.reihenFest).map((x) => [x.id, x.reihenFest])).toEqual([[a.id, "y"], [b.id, "y"]]);
+      expect([ergebnis(h), alleDa(h, belegt)]).toEqual([[[2], 46], true]);
+      // Speichern und Laden mit Feld; ein zweites Laden ändert nichts mehr
+      const wieder = ladeHof(serialisiereHof(h));
+      expect(wieder).toEqual(h);
+      schuetzeNachLaden(wieder, belegt, ctx);
+      expect(wieder).toEqual(h);
+    }
+    // ohne Bus kein Merkmal
+    const leer = ladeHof(serialisiereHof(neu));
+    schuetzeNachLaden(leer, [], ctx);
+    expect(leer).toEqual(neu);
+  });
+
+  it("alter Stand mit zwei getrennten Flächen, die heute verschmelzen: eine bleibt eigenständig, der Bus bleibt", () => {
+    const { h, f: [, b] } = anlage(uebereinander(2), { w: true });
+    // Teil b allein beginnt bei y 50, verschmolzen liegen die Reihen bei 10, 27, 40,5, 57,5 und 71
+    const belegt = [bus(1, 20, 50, b.id)];
+    expect(alleDa(h, belegt)).toBe(false);
+    expect(schuetzeNachLaden(h, belegt, ctx)).toEqual([b.id]);
+    expect(h.bauteile.some((x) => x.reihenFest)).toBe(false);
+    expect([ergebnis(h), alleDa(h, belegt)]).toEqual([[[1, 1], 44], true]);
+  });
+
+  it("mehrere Flächen beim Laden: jede bekommt den Schutz, der ihr hilft", () => {
+    // Links wie oben (Reihen festhalten), rechts zwei Flächen, die bisher getrennt waren (eine bleibt eigenständig)
+    const { h, k, f: [a, b] } = anlage(uebereinander(2), { w: true, s: true });
+    baue(h, k, "fahrweg", { x: 80, y: 0, b: 4, t: 150 });
+    const c = baue(h, k, "stellflaeche", { x: 84, y: 10, b: 40, t: 40 }, SOLO_PLATZ);
+    const d = baue(h, k, "stellflaeche", { x: 84, y: 50, b: 40, t: 40 }, SOLO_PLATZ);
+    const belegt = [bus(1, 20, 13.45, a.id), bus(2, 84, 50, d.id)];
+    expect(schuetzeNachLaden(h, belegt, ctx)).toEqual([d.id]);
+    expect(h.bauteile.filter((x) => x.reihenFest).map((x) => x.id)).toEqual([a.id, b.id]);
+    expect(alleDa(h, belegt)).toBe(true);
+    expect(analysiereHof(h, ctx).verbundVon.get(c.id)!.teile).toEqual([c.id]);
+  });
+
+  it("Fahrwegbau, der das Muster drehen würde: Der Bus bleibt, die Fläche bleibt verschmolzen; ohne Bus dreht es sich", () => {
+    const { h, k, f: [a, b] } = anlage(uebereinander(2), { n: true });
+    const belegt = [bus(1, 20, 13.45, a.id)];
+    expect([ergebnis(h), alleDa(h, belegt)]).toEqual([[[2], 46], true]);
+    const e = baueMitBelegung(h, k, "fahrweg", WEST, belegt, ctx);
+    expect(e.ok && [e.getrennt, [...e.fest!]]).toEqual([[], [[a.id, "y"], [b.id, "y"]]]);
+    expect([ergebnis(h), alleDa(h, belegt)]).toEqual([[[2], 46], true]);
+    const leer = anlage(uebereinander(2), { n: true });
+    const o = baueMitBelegung(leer.h, leer.k, "fahrweg", WEST, [], ctx);
+    expect(o.ok && o.fest).toBeUndefined();
+    expect(ergebnis(leer.h)).toEqual([[2], 55]);
+  });
+
+  it("Abriss eines Fahrwegs, der das Muster drehen würde: erlaubt, die Reihen bleiben", () => {
+    // Stichwege im Westen an den drei Gassen der Reihen von West nach Ost (55 Plätze), dazu ein Weg im Norden (46). Ohne den
+    // dritten Stichweg sind es 44, das Muster würde sich drehen; einzeln wären es nur 22.
+    const { h, k, f: [a, b] } = anlage(uebereinander(2), { n: true });
+    const [, , dritter] = [23, 53, 84].map((y) => baue(h, k, "fahrweg", { x: 8, y, b: 12, t: 5 }));
+    expect(ergebnis(h)).toEqual([[2], 55]);
+    const belegt = [bus(1, 20, 27, a.id)];
+    expect(alleDa(h, belegt)).toBe(true);
+    const plan = planeAbriss(h, dritter.id, belegt, ctx)!;
+    expect(plan).toEqual({ umzug: new Map(), getrennt: [], fest: new Map([[a.id, "x"], [b.id, "x"]]) });
+    wendeSchutzAn(h, plan);
+    abreissen(h, k, dritter.id, cfg);
+    expect([ergebnis(h), alleDa(h, belegt)]).toEqual([[[2], 44], true]);
+  });
+
+  it("Abriss des Teils, das die Form zum L macht: Verschöbe das neue Rechteck den Bus, bleiben die Flächen getrennt", () => {
+    const { h, k, f: [a, b] } = anlage([...uebereinander(2), { x: 60, y: 50, b: 20, t: 40 }], { n: true, w: true });
+    expect(ergebnis(h)).toEqual([[1, 1, 1], 44]);
+    const dritte = h.bauteile[h.bauteile.length - 1];
+    const belegt = [bus(1, 20, 50, b.id)];
+    expect(alleDa(h, belegt)).toBe(true);
+    const plan = planeAbriss(h, dritte.id, belegt, ctx)!;
+    expect(plan.umzug.size).toBe(0);
+    wendeSchutzAn(h, plan);
+    abreissen(h, k, dritte.id, cfg);
+    expect([ergebnis(h), alleDa(h, belegt), a.eigenstaendig ?? b.eigenstaendig]).toEqual([[[1, 1], 44], true, true]);
+  });
+
+  it("Abriss des Fahrwegs, an dem die Reihen hängen, bleibt gesperrt; der andere darf weg", () => {
+    const { h, k, f: [a] } = anlage(uebereinander(2), { n: true });
+    const belegt = [bus(1, 20, 13.45, a.id)];
+    baueMitBelegung(h, k, "fahrweg", WEST, belegt, ctx);
+    const [nord, west] = [h.bauteile.find((x) => x.typ === "fahrweg" && x.t === 10)!, h.bauteile.find((x) => x.typ === "fahrweg" && x.x === 16)!];
+    expect(abrissErlaubt(h, nord.id, belegt, ctx)).toBe(false);
+    expect(abrissErlaubt(h, west.id, belegt, ctx)).toBe(true);
+  });
+
+  it("ein neues Teil ohne Merkmal richtet sich nach den Teilen mit Merkmal; nur innerhalb eines Verbunds hat es Wirkung", () => {
+    const { h, k, f: [a, b] } = anlage(uebereinander(2), { n: true });
+    const belegt = [bus(1, 20, 13.45, a.id)];
+    baueMitBelegung(h, k, "fahrweg", WEST, belegt, ctx);
+    const e = baueMitBelegung(h, k, "stellflaeche", { x: 20, y: 90, b: 40, t: 40 }, belegt, ctx, SOLO_PLATZ);
+    // 2 Reihen zu ⌊120 / 3,45⌋ = 34, mindestens so viele wie einzeln (66); frei gewählt wären es 77
+    expect(e.ok && [e.eigenstaendig, e.fest, e.bauteil.reihenFest]).toEqual([false, undefined, undefined]);
+    expect([ergebnis(h), alleDa(h, belegt)]).toEqual([[[3], 68], true]);
+    // einander widersprechende Merkmale gelten nicht
+    b.reihenFest = "x";
+    expect(ergebnis(h)).toEqual([[3], 77]);
+    // Ein Teil allein folgt seiner eigenen langen Seite
+    const allein = anlage(uebereinander(1), { w: true });
+    allein.f[0].reihenFest = "y";
+    expect(ergebnis(allein.h)).toEqual([[1], 22]);
+  });
+
+  it("neue Aufstellung oder Platzgröße löst die festgehaltenen Reihen, dieselbe Wahl nicht", () => {
+    const { h, k, f: [a] } = anlage(uebereinander(2), { n: true });
+    baueMitBelegung(h, k, "fahrweg", WEST, [bus(1, 20, 13.45, a.id)], ctx);
+    expect(aendereFlaeche(h, a.id, SOLO_PLATZ, [bus(1, 20, 13.45, a.id)], ctx)).toBe(true);
+    expect(ergebnis(h)).toEqual([[2], 46]);
+    expect(planeFlaechenAenderung(h, a.id, STANDARD, ctx)).toMatchObject({ vorher: { erreichbar: 46 }, nachher: { erreichbar: 46 } });
+    expect(aendereFlaeche(h, a.id, STANDARD, [], ctx)).toBe(true);
+    expect(h.bauteile.some((x) => "reihenFest" in x)).toBe(false);
+  });
+
+  it("Speichern: Feld fehlt, wenn es nicht gesetzt ist; ungültiger Wert wird abgelehnt; Version bleibt 2", () => {
+    const { h, f: [a] } = anlage(uebereinander(2), { w: true });
+    expect(serialisiereHof(h)).not.toContain("reihenFest");
+    expect(ladeHof(serialisiereHof(h))).toEqual(h);
+    a.reihenFest = "x";
+    expect(ladeHof(serialisiereHof(h))).toEqual(h);
+    expect(h.version).toBe(2);
+    const kaputt = JSON.parse(serialisiereHof(h));
+    kaputt.bauteile.find((x: { id: number }) => x.id === a.id).reihenFest = "quer";
+    expect(() => ladeHof(kaputt)).toThrow(/Stellplatzfläche ungültig/);
+  });
+
+  it("Zufallsprobe: Bau und Abriss nehmen keinem Bus seinen Platz", () => {
+    let s = 11;
+    const z = (n: number) => {
+      s = (s + 0x6d2b79f5) | 0;
+      let x = Math.imul(s ^ (s >>> 15), 1 | s);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) % n;
+    };
+    let fest = 0, gedreht = 0;
+    for (let i = 0; i < 40; i++) {
+      const [sp, ze, B, T] = [1 + z(2), 1 + z(3), 24 + z(22), 20 + z(25)];
+      const teile = Array.from({ length: sp * ze }, (_, j) => ({ x: 20 + B * (j % sp), y: 10 + T * Math.floor(j / sp), b: B, t: T })).filter((r) => r.y + r.t <= 150);
+      const { h, k } = anlage(teile, { n: true }, { ...SOLO_PLATZ, aufstellung: z(2) ? "senkrecht" : "laengs" });
+      const richtung = () => [...analysiereHof(h, ctx).flaechen.values()].map((x) => x.reihen).join();
+      const frei = freiePlaetze(h, analysiereHof(h, ctx), [], SOLO, cfg).filter(() => i % 4 > 0 && z(6) === 0); // jeder vierte Hof ist leer
+      let belegt: Belegung[] = frei.map((p, j) => ({ busId: j + 1, platz: p.platz, mass: SOLO }));
+      const vorher = richtung();
+      const e = baueMitBelegung(h, k, "fahrweg", WEST, belegt, ctx);
+      if (e.ok && e.fest) fest++;
+      if (richtung() !== vorher) gedreht++;
+      expect(alleDa(h, belegt)).toBe(true);
+      const weg = h.bauteile[1 + z(h.bauteile.length - 1)];
+      const plan = planeAbriss(h, weg.id, belegt, ctx);
+      if (!plan) continue;
+      wendeSchutzAn(h, plan);
+      belegt = belegt.map((b) => ({ ...b, platz: plan.umzug.get(b.busId) ?? b.platz }));
+      abreissen(h, k, weg.id, cfg);
+      expect(alleDa(h, belegt)).toBe(true);
+    }
+    // Die Probe trifft beide Fälle
+    expect([fest > 0, gedreht > 0]).toEqual([true, true]);
+  });
+
+  it("Texte: Form nennt auch die erreichbaren Plätze, festgehaltene Reihen haben einen eigenen Text", () => {
+    expect(t("editor.nichtVerschmolzen.form")).toBe("Nicht verschmolzen: Die Flächen bilden zusammen kein Rechteck, oder zusammen wären weniger Plätze vorhanden oder erreichbar.");
+    expect(t("editor.reihenFest")).toBe("Die Reihen bleiben, wie sie sind: Sonst würden belegte Plätze ihre Lage ändern.");
   });
 });
 
