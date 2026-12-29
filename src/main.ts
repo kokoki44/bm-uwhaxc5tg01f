@@ -279,7 +279,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
       busse: () =>
         sp.fuhrpark.busse.map((b) => {
           const l = linieVonBus(sp.netz, b.id);
-          return { platz: b.platz, ...busMass(modelle.get(b.modellId)!), farbe: l?.farbe ?? b.konfig.lackierung, flottennummer: l ? `${b.flottennummer} (${l.nummer})` : b.flottennummer };
+          return { busId: b.id, platz: b.platz, ...busMass(modelle.get(b.modellId)!), farbe: l?.farbe ?? b.konfig.lackierung, flottennummer: l ? `${b.flottennummer} (${l.nummer})` : b.flottennummer };
         }),
     });
   };

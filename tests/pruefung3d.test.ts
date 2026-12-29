@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
-import { analysiereHof, teilabrissLaesstMindestmass } from "../src/depot/analyse";
+import { analysiereHof, hallenPlaetze, hallenPlaetzeImVerbund, hallenStreifenImVerbund, teilabrissLaesstMindestmass, verbundHallenPlaetze } from "../src/depot/analyse";
 import { abreissen, bauen, busMasseAusKatalog, groessterJeBauart, ladeHof, laengsterBus, neuerHof, passtBus, platzbedarf, serialisiereHof, standardFlaeche, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
-import type { Rechteck } from "../src/depot/rechteck";
+import { enthaelt, ueberlappt, vereinige, type Rechteck, type Seite } from "../src/depot/rechteck";
 import { berechneWege } from "../src/depot/wege";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, loeseMerkmale, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, wendeSchutzAn, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, aendereFlaeche, alleBusseHabenPlatz, anzahlUmgesetzt, baueMitBelegung, freiePlaetze, hallenplatzJeBus, loeseMerkmale, planeAbriss, planeFlaechenAenderung, schuetzeNachLaden, trenneTeile, umzuegeBeimAbriss, wendeSchutzAn, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -915,6 +915,96 @@ describe("Verschmelzen mit Wahl der Ausrichtung (A3d-9a, A3d-17, Korrektur nach 
   it("Texte: Form nennt auch die erreichbaren Plätze, festgehaltene Reihen haben einen eigenen Text", () => {
     expect(t("editor.nichtVerschmolzen.form")).toBe("Nicht verschmolzen: Die Flächen bilden zusammen kein Rechteck, oder zusammen wären weniger Plätze vorhanden oder erreichbar.");
     expect(t("editor.reihenFest")).toBe("Die Reihen bleiben, wie sie sind: Sonst würden belegte Plätze ihre Lage ändern.");
+  });
+});
+
+describe("Zeichnung der Busse in Hallen: Streifen aus derselben Rechnung wie die Platzzahl (A3d-5, A3d-18)", () => {
+  /** Hallen mitten auf dem Hof, Ringweg außen herum, Zubringer nur dort, wo ein Fall sie nennt. */
+  function mitHallen(hallen: Rechteck[], wege: Rechteck[]) {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 0, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 0, b: 90, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 7, b: 6, t: 80 });
+    baue(h, k, "fahrweg", { x: 88, y: 7, b: 6, t: 80 });
+    baue(h, k, "fahrweg", { x: 10, y: 81, b: 78, t: 6 });
+    for (const r of wege) baue(h, k, "fahrweg", r);
+    return { h, k, f: hallen.map((r) => baue(h, k, "halle", r)) };
+  }
+  /** Prüft alle Streifen des ersten Hallen-Verbunds für diesen Bus und liefert sie. */
+  function pruefe(h: Betriebshof, id: number, bus: BusMass) {
+    const an = analysiereHof(h, ctx);
+    const teile = an.verbundVon.get(id)!.teile.map((x) => h.bauteile.find((b) => b.id === x)!);
+    const streifen = hallenStreifenImVerbund(teile, an.zugang, bus, cfg);
+    expect(streifen).toHaveLength(hallenPlaetzeImVerbund(teile, an.zugang, bus, cfg));
+    streifen.forEach((s, i) => {
+      const [kurz, lang] = [bus.breiteM + cfg.seitenabstandM, bus.laengeM + cfg.rangierraumM];
+      const hoch = s.stirn === "n" || s.stirn === "s";
+      expect([hoch ? s.b : s.t, hoch ? s.t : s.b]).toEqual([kurz, lang]);
+      // ganz im Verbund: Die Teile überlappen sich nicht, also ist die Summe der Schnittflächen die Fläche des Streifens
+      const innen = teile.reduce((f, t) => f + Math.max(0, Math.min(s.x + s.b, t.x + t.b) - Math.max(s.x, t.x)) * Math.max(0, Math.min(s.y + s.t, t.y + t.t) - Math.max(s.y, t.y)), 0);
+      expect(innen).toBeCloseTo(kurz * lang, 6);
+      for (const u of streifen.slice(i + 1)) expect(ueberlappt(s, u)).toBe(false);
+      // Stirnseite in ganzer Breite an der Zufahrt
+      const lage = (r: Rechteck) => ({ n: r.y, s: r.y + r.t, w: r.x, o: r.x + r.b })[s.stirn];
+      const kanten = vereinige(teile.filter((t) => Math.abs(lage(t) - lage(s)) < 1e-6).flatMap((t) => an.zugang.get(t.id)!.filter((z) => z.seite === s.stirn).map((z): [number, number] => [z.von, z.bis])));
+      const [von, bis] = hoch ? [s.x, s.x + s.b] : [s.y, s.y + s.t];
+      expect(kanten.some(([p, q]) => p <= von + 1e-6 && q >= bis - 1e-6)).toBe(true);
+    });
+    return streifen;
+  }
+  const seiten = (s: { stirn: Seite }[]) => [...new Set(s.map((x) => x.stirn))].join("");
+
+  it("Hallen 15 × 20 und 20 × 15 mit Zufahrt an jeder der vier Seiten", () => {
+    // Zubringer je Seite für eine Halle, die bei (30, 30) beginnt; er reicht bis an den Ringweg
+    const zubringer = (s: Seite, b: number, t: number): Rechteck =>
+      s === "n" ? { x: 30, y: 7, b, t: 23 } : s === "s" ? { x: 30, y: 30 + t, b, t: 81 - 30 - t } : s === "w" ? { x: 10, y: 30, b: 20, t } : { x: 30 + b, y: 30, b: 88 - 30 - b, t };
+    for (const [b, t] of [[15, 20], [20, 15]])
+      for (const s of ["n", "o", "s", "w"] as Seite[]) {
+        const { h, f: [a] } = mitHallen([{ x: 30, y: 30, b, t }], [zubringer(s, b, t)]);
+        const streifen = pruefe(h, a.id, SOLO);
+        // 15 m Breite: 4 Streifen, 20 m Breite: 5 Streifen zu 3,45 m; beide Tiefen reichen für 13,5 m
+        expect([streifen.length, seiten(streifen)], `${b} × ${t} ${s}`).toEqual([Math.floor((s === "n" || s === "s" ? b : t) / 3.45), s]);
+      }
+  });
+
+  it("zwei Hallen 20 × 15 nebeneinander: 11 Streifen, einer über der Fuge", () => {
+    const { h, f: [a, b] } = mitHallen([{ x: 20, y: 30, b: 20, t: 15 }, { x: 40, y: 30, b: 20, t: 15 }], [{ x: 20, y: 7, b: 40, t: 23 }]);
+    const streifen = pruefe(h, a.id, SOLO);
+    expect([streifen.length, seiten(streifen)]).toEqual([11, "n"]);
+    expect(streifen.filter((s) => s.x < b.x && s.x + s.b > b.x)).toHaveLength(1);
+  });
+
+  it("L-Halle aus den Tests zum Verbund: 10 Streifen", () => {
+    const { h, f: [a] } = mitHallen([{ x: 20, y: 27, b: 20, t: 15 }, { x: 20, y: 42, b: 15, t: 20 }], [{ x: 20, y: 7, b: 20, t: 20 }, { x: 10, y: 27, b: 10, t: 35 }]);
+    expect(pruefe(h, a.id, SOLO)).toHaveLength(10);
+  });
+
+  it("Summe der Teile größer als die Rechnung über den Verbund: Streifen je Teil (A3d-3)", () => {
+    // Obere Halle nur von Norden, untere nur von Westen erreichbar: 5 + 5 einzeln, über den Verbund in einer Richtung nur 5
+    const { h, f: [a, b] } = mitHallen([{ x: 20, y: 27, b: 20, t: 15 }, { x: 20, y: 42, b: 15, t: 20 }], [{ x: 20, y: 7, b: 20, t: 20 }, { x: 10, y: 42, b: 10, t: 20 }]);
+    const an = analysiereHof(h, ctx);
+    expect(verbundHallenPlaetze([a, b], an.zugang, SOLO, cfg)).toBe(5);
+    expect([a, b].map((x) => hallenPlaetze(x, an.zugang.get(x.id)!, SOLO, cfg))).toEqual([5, 5]);
+    const streifen = pruefe(h, a.id, SOLO);
+    expect([a, b].map((x) => streifen.filter((s) => enthaelt(x, s)).map((s) => s.stirn).join(""))).toEqual(["nnnnn", "wwwww"]);
+  });
+
+  it("verschiedene Busse: Streifen nach den größten Maßen im Verbund, jeder Bus hat seinen eigenen, nach Bus-Id", () => {
+    const { h, f: [a, b] } = mitHallen([{ x: 20, y: 30, b: 20, t: 15 }, { x: 40, y: 30, b: 20, t: 15 }], [{ x: 20, y: 7, b: 40, t: 23 }]);
+    const an = analysiereHof(h, ctx);
+    const inHalle = (busId: number, id: number, mass: BusMass): Belegung => ({ busId, platz: { art: "halle", id }, mass });
+    const belegt = [inHalle(7, b.id, MINI), inHalle(2, a.id, SOLO), inHalle(3, b.id, MINI), inHalle(11, a.id, SOLO), inHalle(5, a.id, MINI), bus(9, 0, 0, 99)];
+    expect(alleBusseHabenPlatz(h, an, belegt.slice(0, 5), cfg)).toBe(true);
+    const je = hallenplatzJeBus(h, an, belegt, cfg);
+    const streifen = pruefe(h, a.id, SOLO);
+    expect([...je]).toEqual([2, 3, 5, 7, 11].map((id, i) => [id, streifen[i]]));
+    for (const x of belegt.slice(0, 5)) expect(passtBus(x.mass, je.get(x.busId)!, cfg)).toBe(true);
+    // Die Reihenfolge der Belegung ändert nichts
+    expect([...hallenplatzJeBus(h, an, [...belegt].reverse(), cfg)]).toEqual([...je]);
+    // Voll belegt: elf Busse, elf Streifen
+    const voll = Array.from({ length: 11 }, (_, i) => inHalle(i + 1, i % 2 ? a.id : b.id, SOLO));
+    expect(alleBusseHabenPlatz(h, an, voll, cfg)).toBe(true);
+    expect(new Set(hallenplatzJeBus(h, an, voll, cfg).values()).size).toBe(11);
   });
 });
 

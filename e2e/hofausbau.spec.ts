@@ -332,6 +332,66 @@ test("Vorschau beim Ziehen einer Stellplatzfläche: Plätze, Gassen, Zahl und Ko
   expect(fehler).toEqual([]);
 });
 
+test("Busse in einem Hallen-Verbund stehen ganz in der Halle, mit der Stirnseite zur Zufahrt", async ({ page }, info) => {
+  test.setTimeout(240000);
+  const fehler: string[] = [];
+  page.on("pageerror", (e) => fehler.push(String(e)));
+  await spielMitHofUndBus(page, "Hallen Test");
+  // Geld und Busse kommen über den Spielstand: Zwei Hallen 20 × 15 m nebeneinander, Zufahrt im Norden, sechs gleiche Busse
+  await page.evaluate(() => (window as unknown as { __spieltest: { speichern(): Promise<boolean> } }).__spieltest.speichern());
+  await page.reload();
+  await expect(page.getByTestId("setup-stand")).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open("busmanager", 1);
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const tx = req.result.transaction("spielstaende", "readwrite");
+          const s = tx.objectStore("spielstaende");
+          const g = s.get("autosave");
+          g.onsuccess = () => {
+            const rec = g.result;
+            const hof = JSON.parse(rec.payload.betriebshof), park = JSON.parse(rec.payload.fuhrpark);
+            hof.grundstueck.flaeche.t = 100;
+            const neu = (typ: string, x: number, y: number, b: number, t: number) => hof.bauteile.push({ id: hof.naechsteId, typ, x, y, b, t }) && hof.naechsteId++;
+            neu("fahrweg", 46, 23, 4, 60);
+            neu("fahrweg", 6, 41, 40, 4);
+            const halle = neu("halle", 6, 45, 20, 15);
+            neu("halle", 26, 45, 20, 15);
+            const bus = park.busse[0];
+            park.busse = [0, 1, 2, 3, 4, 5].map((i) => ({ ...bus, id: bus.id + i, flottennummer: String(i + 1), kennzeichen: `SE-X ${i + 1}`, platz: { art: "halle", id: halle } }));
+            park.naechsteBusId = bus.id + 6;
+            rec.payload.betriebshof = JSON.stringify(hof);
+            rec.payload.fuhrpark = JSON.stringify(park);
+            s.put(rec, "autosave");
+          };
+          tx.onabort = () => reject(tx.error);
+          tx.oncomplete = () => resolve();
+        };
+      }),
+  );
+  await page.reload();
+  await page.getByTestId("setup-weiter").click();
+  await expect(page.locator("#kopfleiste")).toBeVisible({ timeout: 30000 });
+  await page.getByTestId("fenster-katalog").getByTestId("fenster-schliessen").click();
+  await page.getByTestId("menu-betriebshof").click();
+  await expect(page.getByTestId("editor-liste")).toContainText("Halle, Verbund aus 2 Teilen");
+  await expect(page.getByTestId("bus-im-hof")).toHaveCount(6);
+  await page.screenshot({ path: info.outputPath("hallen.png") });
+  const busse = await page.getByTestId("bus-im-hof").locator("rect").evaluateAll((r) => r.map((x) => {
+    const [px, y, b, t] = ["x", "y", "width", "height"].map((a) => Number(x.getAttribute(a)));
+    return { x: px, y, b, t };
+  }));
+  for (const [i, b] of busse.entries()) {
+    // Beide Hallen zusammen: x 6 bis 46, y 45 bis 60
+    expect(b.x >= 6 && b.x + b.b <= 46 && b.y >= 45 && b.y + b.t <= 60, `Bus ${i + 1}: ${JSON.stringify(b)}`).toBe(true);
+    expect(b.t).toBeGreaterThan(b.b);
+    for (const c of busse.slice(i + 1)) expect(b.x + b.b <= c.x || c.x + c.b <= b.x).toBe(true);
+  }
+  expect(fehler).toEqual([]);
+});
+
 test("Hofausbau: Stellplatzfläche, Weg zu einem Platz, Verbund, nicht verschmolzen, Umsetzen, Teilabriss", async ({ page }, info) => {
   test.setTimeout(240000);
   const fehler: string[] = [];

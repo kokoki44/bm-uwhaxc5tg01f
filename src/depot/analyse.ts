@@ -107,18 +107,39 @@ export interface HofAnalyse {
   summe: HofSumme;
 }
 
-/** Plätze in einer Halle für einen Bus: nebeneinander, jeder von der Stirnseite erreichbar, keine Blockabstellung. */
-export function hallenPlaetze(halle: Rechteck, zugang: Kontakt[], bus: BusMass, cfg: BetriebshofConfig): number {
+/** Platz in einer Halle: Streifen (Busbreite + Seitenabstand) × (Buslänge + Rangierraum), Stirnseite an der Zufahrt. */
+export interface HallenStreifen extends Rechteck {
+  /** Seite, an der der Streifen an der Zufahrt liegt. */
+  stirn: Seite;
+}
+
+/** Lage der Seite s von r (y bei n/s, x bei o/w). */
+const seitenLage = (r: Rechteck, s: Seite): number => (s === "n" ? r.y : s === "s" ? r.y + r.t : s === "w" ? r.x : r.x + r.b);
+
+/** Streifen ab a entlang der Seite s, von der Linie `lage` in die Halle hinein. */
+function streifenAn(s: Seite, lage: number, a: number, p: { kurz: number; lang: number }): HallenStreifen {
+  const quer = s === "n" || s === "w" ? lage : lage - p.lang;
+  return s === "n" || s === "s" ? { x: a, y: quer, b: p.kurz, t: p.lang, stirn: s } : { x: quer, y: a, b: p.lang, t: p.kurz, stirn: s };
+}
+
+/** Streifen in einer Halle für einen Bus: nebeneinander, jeder von der Stirnseite erreichbar, keine Blockabstellung. */
+function hallenStreifen(halle: Rechteck, zugang: Kontakt[], bus: BusMass, cfg: BetriebshofConfig): HallenStreifen[] {
   const p = platzbedarf(bus, cfg);
-  let best = 0;
+  let best: HallenStreifen[] = [];
   for (const s of SEITEN) {
     if (seitenTiefe(halle, s) < p.lang - EPS) continue;
-    const iv = vereinige(zugang.filter((k) => k.seite === s).map((k) => [k.von, k.bis] as [number, number]));
-    const n = iv.reduce((sum, [a, b]) => sum + Math.floor((b - a) / p.kurz + EPS), 0);
-    best = Math.max(best, n);
+    const gelegt: HallenStreifen[] = [];
+    for (const [von, bis] of vereinige(zugang.filter((k) => k.seite === s).map((k) => [k.von, k.bis] as [number, number]))) {
+      const n = Math.floor((bis - von) / p.kurz + EPS);
+      for (let i = 0; i < n; i++) gelegt.push(streifenAn(s, seitenLage(halle, s), von + i * p.kurz, p));
+    }
+    if (gelegt.length > best.length) best = gelegt;
   }
   return best;
 }
+
+/** Plätze in einer Halle für einen Bus: Zahl der Streifen. */
+export const hallenPlaetze = (halle: Rechteck, zugang: Kontakt[], bus: BusMass, cfg: BetriebshofConfig): number => hallenStreifen(halle, zugang, bus, cfg).length;
 
 /** Fläche des Rechtecks r, die in den Teilen liegt (die Teile überlappen sich nicht). */
 function flaecheIn(r: Rechteck, teile: Rechteck[]): number {
@@ -128,43 +149,52 @@ function flaecheIn(r: Rechteck, teile: Rechteck[]): number {
 }
 
 /**
- * Plätze in einem Hallen-Verbund für einen Bus (A3d-5): Für jede Richtung alle Zufahrtskanten des Verbunds, die in diese
+ * Streifen in einem Hallen-Verbund für einen Bus (A3d-5): Für jede Richtung alle Zufahrtskanten des Verbunds, die in diese
  * Richtung zeigen (je Linie zusammengefasst). Entlang jeder Kante von Nordwest Streifen (Busbreite + Seitenabstand) ×
  * (Buslänge + Rangierraum) senkrecht zur Kante; ein Streifen zählt, wenn er ganz im Verbund liegt und keinen anderen
- * überlappt. Es zählt die beste Richtung. Für ein Rechteck gleich `hallenPlaetze`.
+ * überlappt. Es zählt die beste Richtung. Für ein Rechteck gleich `hallenStreifen`.
  */
-export function verbundHallenPlaetze(teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number {
+function verbundStreifen(teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): HallenStreifen[] {
   const p = platzbedarf(bus, cfg);
-  let best = 0;
+  let best: HallenStreifen[] = [];
   for (const s of SEITEN) {
     const linien = new Map<number, [number, number][]>();
     for (const b of teile)
       for (const k of zugang.get(b.id) ?? []) {
         if (k.seite !== s) continue;
-        const lage = s === "n" ? b.y : s === "s" ? b.y + b.t : s === "w" ? b.x : b.x + b.b;
+        const lage = seitenLage(b, s);
         linien.set(lage, [...(linien.get(lage) ?? []), [k.von, k.bis]]);
       }
-    const gelegt: Rechteck[] = [];
+    const gelegt: HallenStreifen[] = [];
     for (const lage of [...linien.keys()].sort((a, b) => a - b))
       for (const [von, bis] of vereinige(linien.get(lage)!))
-        for (let a = von; a + p.kurz <= bis + EPS; a += p.kurz) {
-          const r: Rechteck =
-            s === "n" ? { x: a, y: lage, b: p.kurz, t: p.lang } : s === "s" ? { x: a, y: lage - p.lang, b: p.kurz, t: p.lang }
-            : s === "w" ? { x: lage, y: a, b: p.lang, t: p.kurz } : { x: lage - p.lang, y: a, b: p.lang, t: p.kurz };
+        for (let i = 0; von + (i + 1) * p.kurz <= bis + EPS; i++) {
+          const r = streifenAn(s, lage, von + i * p.kurz, p);
           if (flaecheIn(r, teile) < r.b * r.t - 1e-6) continue;
           if (gelegt.some((g) => g.x < r.x + r.b - EPS && r.x < g.x + g.b - EPS && g.y < r.y + r.t - EPS && r.y < g.y + g.t - EPS)) continue;
           gelegt.push(r);
         }
-    best = Math.max(best, gelegt.length);
+    if (gelegt.length > best.length) best = gelegt;
   }
   return best;
 }
 
-/** Plätze einer Halle als Teil eines Verbunds: Verbundrechnung und Summe der Teile, der größere Wert (A3d-3, A3d-18). */
-export function hallenPlaetzeImVerbund(teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number {
-  const summe = teile.reduce((n, b) => n + hallenPlaetze(b, zugang.get(b.id) ?? [], bus, cfg), 0);
-  return teile.length < 2 ? summe : Math.max(summe, verbundHallenPlaetze(teile, zugang, bus, cfg));
+/** Plätze in einem Hallen-Verbund für einen Bus nach der Verbundrechnung (A3d-5): Zahl der Streifen. */
+export const verbundHallenPlaetze = (teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number => verbundStreifen(teile, zugang, bus, cfg).length;
+
+/**
+ * Streifen einer Halle als Teil eines Verbunds (A3d-3, A3d-18): die der Verbundrechnung oder die aller Teile für sich,
+ * je nachdem, was mehr sind; bei Gleichstand die des Verbunds. Zahl und Zeichnung nehmen dieselben Streifen.
+ */
+export function hallenStreifenImVerbund(teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): HallenStreifen[] {
+  const einzeln = teile.flatMap((b) => hallenStreifen(b, zugang.get(b.id) ?? [], bus, cfg));
+  if (teile.length < 2) return einzeln;
+  const verbund = verbundStreifen(teile, zugang, bus, cfg);
+  return verbund.length >= einzeln.length ? verbund : einzeln;
 }
+
+/** Plätze einer Halle als Teil eines Verbunds: Zahl der Streifen. */
+export const hallenPlaetzeImVerbund = (teile: Bauteil[], zugang: Map<number, Kontakt[]>, bus: BusMass, cfg: BetriebshofConfig): number => hallenStreifenImVerbund(teile, zugang, bus, cfg).length;
 
 /** Stellplatzflächen verschmelzen nur bei gleicher Platzgröße und Aufstellung (A3d-9a); andere Typen immer. */
 const gleicheFlaeche = (a: Bauteil, b: Bauteil) =>

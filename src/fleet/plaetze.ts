@@ -1,5 +1,5 @@
 import type { BetriebshofConfig } from "../config";
-import { analysiereHof, hallenPlaetzeImVerbund, type HofAnalyse, type HofSumme } from "../depot/analyse";
+import { analysiereHof, hallenPlaetzeImVerbund, hallenStreifenImVerbund, type HallenStreifen, type HofAnalyse, type HofSumme } from "../depot/analyse";
 import {
   bauen, passtBus, platzbedarf, unterMindestmass, type Bauteil, type BauErgebnis, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl,
   type HofKontext, type Kasse,
@@ -103,6 +103,23 @@ export function freiePlaetze(hof: Betriebshof, a: HofAnalyse, belegung: Belegung
   }
   // Kleinster passender Platz nach Fläche, dann Bauteil-Id, dann Nummer (A3-20, A3d-12)
   return out.sort((p, q) => p.flaecheM2 - q.flaecheM2 || p.platz.id - q.platz.id || (p.nr ?? 0) - (q.nr ?? 0));
+}
+
+/**
+ * Streifen je Bus in den Hallen, für die Zeichnung (A3d-18): je Verbund nach Bus-Id, gerechnet wie die Platzzahl mit den
+ * größten Maßen der Busse darin (A3-21). Ein Bus ohne Streifen fehlt; das gibt es nur, wenn die Plätze nicht reichen.
+ */
+export function hallenplatzJeBus(hof: Betriebshof, a: HofAnalyse, belegung: Belegung[], cfg: BetriebshofConfig): Map<number, HallenStreifen> {
+  const out = new Map<number, HallenStreifen>();
+  for (const v of a.verbuende) {
+    if (v.typ !== "halle") continue;
+    const drin = belegung.filter((x) => x.platz.art === "halle" && v.teile.includes(x.platz.id)).sort((p, q) => p.busId - q.busId);
+    if (!drin.length) continue;
+    const teile = v.teile.map((id) => hof.bauteile.find((b) => b.id === id)!);
+    const streifen = hallenStreifenImVerbund(teile, a.zugang, groesste(drin.map((x) => x.mass)), cfg);
+    drin.slice(0, streifen.length).forEach((x, i) => out.set(x.busId, streifen[i]));
+  }
+  return out;
 }
 
 /** Nummer eines Flächenplatzes (Anzeige), oder null, wenn es ihn im aktuellen Muster nicht gibt. */

@@ -6,7 +6,7 @@ import {
 } from "../depot/hof";
 import { kontakt, type Rechteck, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, planeAbriss, loeseMerkmale, planeFlaechenAenderung, wendeSchutzAn, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
+import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, hallenplatzJeBus, planeAbriss, loeseMerkmale, planeFlaechenAenderung, wendeSchutzAn, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung, type FlaechenMuster } from "../depot/stellflaeche";
 import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
@@ -25,8 +25,8 @@ export interface EditorKontext {
   geschlossen(): void;
   /** Busse auf ihren Plätzen (für die Prüfung vor dem Abriss). */
   belegung?(): Belegung[];
-  /** Busse zum Zeichnen: Platz, Maße, Lackierung, Flottennummer. */
-  busse?(): { platz: PlatzRef; laengeM: number; breiteM: number; farbe: string; flottennummer: string }[];
+  /** Busse zum Zeichnen: Id, Platz, Maße, Lackierung, Flottennummer. */
+  busse?(): { busId: number; platz: PlatzRef; laengeM: number; breiteM: number; farbe: string; flottennummer: string }[];
 }
 
 const cfg = config.betriebshof;
@@ -575,24 +575,18 @@ export function oeffneEditor(k: EditorKontext): void {
       svg.append(g);
     }
     // Busse als kleine Rechtecke auf ihren Plätzen (Konzept: Optik), in ihrer Lackierung
-    const proHalle = new Map<number, number>();
-    for (const bus of k.busse?.() ?? []) {
+    const busse = k.busse?.() ?? [];
+    const inHalle = hallenplatzJeBus(hof, analyse, busse.map((b) => ({ busId: b.busId, platz: b.platz, mass: b })), cfg);
+    for (const bus of busse) {
       // Auf einer Stellplatzfläche steht der Bus auf seinem Platz im Muster (A3d-11)
       const fp = bus.platz;
       const flaechenPlatz = fp.art === "flaeche" ? [...analyse.flaechen.values()].flatMap((fl) => fl.muster.plaetze).find((pl) => Math.abs(pl.x - fp.x) < 1e-6 && Math.abs(pl.y - fp.y) < 1e-6) : undefined;
-      const p = flaechenPlatz ?? hof.bauteile.find((x) => x.id === bus.platz.id);
+      // In der Halle auf seinem Streifen, mit der Stirnseite zur Zufahrt (A3d-5, A3d-18)
+      const p = flaechenPlatz ?? inHalle.get(bus.busId) ?? hof.bauteile.find((x) => x.id === bus.platz.id);
       if (!p) continue;
       const hoch = p.t >= p.b;
       const [bw, bh] = hoch ? [bus.breiteM, bus.laengeM] : [bus.laengeM, bus.breiteM];
-      let x = p.x + (p.b - bw) / 2, y = p.y + (p.t - bh) / 2;
-      if (bus.platz.art === "halle") {
-        const pid = analyse.verbundVon.get(bus.platz.id)?.id ?? bus.platz.id;
-        const i = proHalle.get(pid) ?? 0;
-        proHalle.set(pid, i + 1);
-        const schritt = bus.breiteM + cfg.seitenabstandM;
-        if (hoch) x = p.x + cfg.seitenabstandM / 2 + i * schritt;
-        else y = p.y + cfg.seitenabstandM / 2 + i * schritt;
-      }
+      const x = p.x + (p.b - bw) / 2, y = p.y + (p.t - bh) / 2;
       const g = NS("g", { "data-testid": "bus-im-hof", "pointer-events": "none" });
       g.append(NS("rect", { x, y, width: bw, height: bh, rx: 0.4, fill: bus.farbe, stroke: Z.bauteilRand, "stroke-width": 1, "vector-effect": "non-scaling-stroke" }));
       const nr = NS("text", { x: x + bw / 2, y: y + bh / 2, "font-size": Math.min(1.6, Math.min(bw, bh) * 0.6), "text-anchor": "middle", "dominant-baseline": "central", fill: Z.text });
