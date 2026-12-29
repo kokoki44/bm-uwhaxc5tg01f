@@ -206,6 +206,7 @@
   "editor.baufehler.ausserhalb": "Das Bauteil muss ganz auf dem Grundstück liegen.",
   "editor.baufehler.ueberlappung": "Das Bauteil überlappt ein anderes.",
   "editor.baufehler.geldFehlt": "Der Kontostand reicht dafür nicht.",
+  "editor.baufehler.belegterPlatz": "Nicht gebaut: Ein Bus würde dadurch seinen Platz verlieren. Bitte den Bus vorher umsetzen oder verkaufen.",
   "editor.zukauf": "Fläche zukaufen",
   "editor.seite": "Seite verlängern",
   "editor.meter": "um Meter",

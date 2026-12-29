@@ -149,7 +149,7 @@ export function neuerHof(g: Grundstueck): Betriebshof {
   return { version: 2, grundstueck: g, bauteile: [], naechsteId: 1 };
 }
 
-export type BauFehler = "ungueltigeMasse" | "zuKlein" | "ausserhalb" | "ueberlappung" | "geldFehlt";
+export type BauFehler = "ungueltigeMasse" | "zuKlein" | "ausserhalb" | "ueberlappung" | "geldFehlt" | "belegterPlatz";
 
 /** Prüft, ob ein Bauteil an dieser Stelle gebaut werden darf (ohne Geld). */
 export function pruefeLage(hof: Betriebshof, typ: BauteilTyp, r: Rechteck, ctx: HofKontext, ohneId?: number): BauFehler | null {

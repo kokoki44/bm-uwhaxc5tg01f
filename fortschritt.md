@@ -235,6 +235,12 @@ Unabhängige Prüfung (Subagent, nur lesend, Bereich 7c3b802 bis 91ec1bc). Behob
 
 Im Test "A3d-17" aus Schritt 7 kam ein Fahrweg im Westen dazu, weil der Aufbau nach B1 sonst nicht verschmilzt; die Erwartungen sind unverändert. Fragen an Koko: Nummerierung bei "längs" (V1), ob "eigenständig" dauerhaft bleibt (V4), Zeichnung der Busse in einer L-Halle (V5).
 
+### Korrekturen nach der Abnahme von 3d (in Arbeit)
+
+Nach Kokos freigegebenem Plan, je Schritt ein Commit mit Regressionstest:
+
+1. Schutz belegter Plätze beim Bau jedes Bauteils und beim Abriss eines unbeteiligten Teils (A3d-17). Vorher konnte ein neuer Fahrweg Flächen verschmelzen lassen, sodass ein Bus seinen Platz verlor, und der Abriss des leeren dritten Teils einer L-Form war gesperrt.
+
 ## Merkposten für spätere Etappen
 
 - Krankheit, Urlaub und Reservefahrer (Ausfälle): Etappe 5 (Kokos Entscheidung zu F11 vom 26.11.2026).

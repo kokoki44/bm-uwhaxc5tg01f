@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { config } from "../src/config";
 import { analysiereHof, teilabrissLaesstMindestmass } from "../src/depot/analyse";
-import { bauen, laengsterBus, neuerHof, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
+import { abreissen, bauen, laengsterBus, neuerHof, type BauteilTyp, type Betriebshof, type BusMass, type FlaechenWahl, type HofKontext, type Kasse } from "../src/depot/hof";
 import type { Rechteck } from "../src/depot/rechteck";
 import { stellflaechenMuster, ungenutztM2 } from "../src/depot/stellflaeche";
-import { abrissErlaubt, alleBusseHabenPlatz, baueMitBelegung, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
+import { abrissErlaubt, alleBusseHabenPlatz, baueMitBelegung, planeAbriss, trenneTeile, umzuegeBeimAbriss, type Belegung } from "../src/fleet/plaetze";
 import { t } from "../src/i18n";
 import { beispielHof, katalogModelle } from "./helpers/markt";
 
@@ -166,6 +166,86 @@ describe("V3: Teilabriss und Mindestmaß sehen dieselben Verbünde wie die Analy
     baue(h, k, "stellflaeche", { x: 82, y: 0, b: 40, t: 40 }, { ...SOLO_PLATZ, aufstellung: "laengs" });
     // Ohne A stünde der 2-m-Streifen allein; ohne die Bedingungen der Fläche sähe die Prüfung ihn im Verbund mit B
     expect(teilabrissLaesstMindestmass(h, a.id, ctx)).toBe(false);
+  });
+});
+
+describe("Schutz belegter Plätze bei jeder Änderung am Hof (A3d-17, Korrektur nach der Abnahme von 3d)", () => {
+  const stich = { x: 8, y: 53, b: 4, t: 5 };
+
+  it("Fahrwegbau, durch den zwei Flächen verschmelzen würden: der Bus auf (12, 44) behält seinen Platz", () => {
+    const { h, k, a, b } = stapel(false);
+    const belegt = [bus(1, 12, 44, b.id)];
+    expect(alleBusseHabenPlatz(h, analysiereHof(h, ctx), belegt, cfg)).toBe(true);
+    const e = baueMitBelegung(h, k, "fahrweg", stich, belegt, ctx);
+    expect(e.ok).toBe(true);
+    const an = analysiereHof(h, ctx);
+    expect(alleBusseHabenPlatz(h, an, belegt, cfg)).toBe(true);
+    // nur eine der beiden Flächen trägt das Merkmal, beide bleiben ganz erreichbar
+    expect(h.bauteile.filter((x) => x.eigenstaendig).map((x) => x.id)).toEqual([b.id]);
+    expect([an.flaechen.get(a.id)!.erreichbar, an.flaechen.get(b.id)!.erreichbar]).toEqual([28, 56]);
+    expect(e.ok && e.getrennt).toEqual([b.id]);
+  });
+
+  it("derselbe Fahrweg ohne Busse, oder mit einem Bus, dessen Platz bleibt: die Flächen verschmelzen, kein Merkmal", () => {
+    for (const plaetze of [[], [[12, 10]]] as [number, number][][]) {
+      const { h, k, a, b } = stapel(false);
+      const belegt = plaetze.map(([x, y], i) => bus(i + 1, x, y, a.id));
+      expect(baueMitBelegung(h, k, "fahrweg", stich, belegt, ctx).ok).toBe(true);
+      expect(h.bauteile.some((x) => x.eigenstaendig)).toBe(false);
+      expect(analysiereHof(h, ctx).verbundVon.get(b.id)!.teile).toEqual([a.id, b.id]);
+    }
+  });
+
+  /** A und B (je 30 × 40) verschmelzen nur ohne D: Mit D bilden die drei Teile ein L und bleiben getrennt. */
+  function lForm() {
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 40, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 40, b: 196, t: 7 });
+    baue(h, k, "fahrweg", { x: 16, y: 0, b: 4, t: 40 });
+    const a = baue(h, k, "stellflaeche", { x: 20, y: 0, b: 30, t: 40 }, SOLO_PLATZ);
+    const b = baue(h, k, "stellflaeche", { x: 50, y: 0, b: 30, t: 40 }, SOLO_PLATZ);
+    const d = baue(h, k, "stellflaeche", { x: 80, y: 0, b: 30, t: 20 }, SOLO_PLATZ);
+    return { h, k, a, b, d };
+  }
+
+  it("Abriss des leeren dritten Teils einer L-Form ist erlaubt, der Bus auf A behält seinen Platz", () => {
+    const { h, k, a, b, d } = lForm();
+    const belegt = [bus(1, 20, 3.45, a.id)];
+    expect(alleBusseHabenPlatz(h, analysiereHof(h, ctx), belegt, cfg)).toBe(true);
+    expect(abrissErlaubt(h, d.id, belegt, ctx)).toBe(true);
+    // Die Prüfung selbst ändert nichts am Hof
+    expect(h.bauteile.some((x) => x.eigenstaendig)).toBe(false);
+    const plan = planeAbriss(h, d.id, belegt, ctx)!;
+    expect(plan.umzug.size).toBe(0);
+    expect(plan.getrennt).toEqual([b.id]);
+    // So reißt der Editor ab: Merkmale setzen, dann das Teil entfernen
+    trenneTeile(h, plan.getrennt);
+    abreissen(h, k, d.id, cfg);
+    const an = analysiereHof(h, ctx);
+    expect(alleBusseHabenPlatz(h, an, belegt, cfg)).toBe(true);
+    expect(an.verbundVon.get(a.id)!.teile).toEqual([a.id]);
+    // ohne Bus auf A oder B wird nichts getrennt
+    const frei = lForm();
+    expect(planeAbriss(frei.h, frei.d.id, [], ctx)).toEqual({ umzug: new Map(), getrennt: [] });
+  });
+
+  it("ein Fahrweg, der eine belegte Fläche zerlegen würde, wird abgelehnt: nichts gebaut, nichts abgebucht", () => {
+    // Nur der Stichweg bei y 53: verschmolzen sind 28 Plätze erreichbar, einzeln keiner. Mit dem Stichweg bei y 40
+    // wären es einzeln 56, die Flächen trennen sich, und den Platz (12, 40,5) gäbe es nicht mehr.
+    const h = hof(), k = kasse();
+    baue(h, k, "tor", { x: 0, y: 60, b: 4, t: 7 });
+    baue(h, k, "fahrweg", { x: 4, y: 0, b: 4, t: 67 });
+    baue(h, k, "fahrweg", stich);
+    const a = baue(h, k, "stellflaeche", { x: 12, y: 10, b: 100, t: 17 }, SOLO_PLATZ);
+    baue(h, k, "stellflaeche", { x: 12, y: 27, b: 100, t: 31 }, SOLO_PLATZ);
+    const belegt = [bus(1, 12, 40.5, a.id)];
+    expect(alleBusseHabenPlatz(h, analysiereHof(h, ctx), belegt, cfg)).toBe(true);
+    const vorher = { bauteile: structuredClone(h.bauteile), konto: k.kontostandEur };
+    expect(baueMitBelegung(h, k, "fahrweg", { x: 8, y: 40, b: 4, t: 5 }, belegt, ctx)).toEqual({ ok: false, fehler: "belegterPlatz" });
+    expect({ bauteile: h.bauteile, konto: k.kontostandEur }).toEqual(vorher);
+    expect(t("editor.baufehler.belegterPlatz")).toContain("Bus");
+    // Ein Bus, der schon vorher keinen gültigen Platz hatte, verhindert das Bauen nicht
+    expect(baueMitBelegung(h, k, "fahrweg", { x: 8, y: 40, b: 4, t: 5 }, [bus(1, 13, 11, a.id)], ctx).ok).toBe(true);
   });
 });
 

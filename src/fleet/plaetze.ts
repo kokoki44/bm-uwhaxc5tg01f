@@ -123,23 +123,81 @@ export function anbauVerschiebtBelegte(hof: Betriebshof, neuId: number, belegung
   return !alleBusseHabenPlatz(hof, analysiereHof(hof, ctx), belegung, ctx.cfg);
 }
 
+/** Markiert Teile als eigenständig: Sie verschmelzen nicht mehr mit ihren Nachbarn (A3d-17). */
+export function trenneTeile(hof: Betriebshof, ids: readonly number[]): void {
+  for (const b of hof.bauteile) if (ids.includes(b.id)) b.eigenstaendig = true;
+}
+
+/** Kopie des Hofs mit zusätzlich getrennten Teilen. */
+function mitGetrennten(hof: Betriebshof, ids: readonly number[]): Betriebshof {
+  return { ...hof, bauteile: hof.bauteile.map((b) => (ids.includes(b.id) ? { ...b, eigenstaendig: true } : b)) };
+}
+
+/** Auswahlen aus den Kandidaten, die wenigsten Teile zuerst: eins, zwei, alle bis auf eins, alle. */
+function* auswahlen(ids: readonly number[]): Generator<number[]> {
+  const n = ids.length;
+  for (const a of ids) yield [a];
+  if (n > 2) for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) yield [ids[i], ids[j]];
+  if (n > 3) for (let i = n - 1; i >= 0; i--) yield ids.filter((_, j) => j !== i);
+  if (n > 1) yield [...ids];
+}
+
 /**
- * Bauen im Editor mit den Regeln für Anbauten: Würde das neue Teil belegte Plätze verschieben, bleibt es eigenständig
- * (A3d-17). Ein Teil unter dem Mindestmaß wird nur gebaut, wenn es tatsächlich mit einem Nachbarn verschmilzt (A3d-19;
- * Regression Prüfung 3d, B4). Geprüft wird an einer Kopie des Hofs; erst dann wird gebaut und abgebucht.
+ * Teile, die eigenständig werden müssen, damit alle Busse ihren Platz behalten (A3d-17). `hof` ist der Hof nach der
+ * Änderung, er wird nicht verändert. Leere Liste: kein Schutz nötig; null: keine Trennung hilft. Ein neues Teil
+ * (`neuId`) wird zuerst versucht, danach die Teile der Verbünde, auf denen ein Bus seinen Platz verlöre, jüngste
+ * zuerst. Bestehende Teile dürfen dadurch nicht einzeln unter dem Mindestmaß stehen (A3d-19).
+ */
+export function schuetzeBelegte(
+  hof: Betriebshof, belegung: Belegung[], ctx: HofKontext, neuId?: number,
+  ok: (probe: Betriebshof) => boolean = (probe) => alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), belegung, ctx.cfg),
+): number[] | null {
+  if (!belegung.length || ok(hof)) return [];
+  const a = analysiereHof(hof, ctx);
+  const teile = new Set<number>();
+  for (const b of belegung) {
+    const v = a.verbundVon.get(b.platz.id);
+    if (v && v.teile.length > 1 && !platzFrei(hof, a, belegung, b.mass, b.platz, ctx.cfg, b.busId)) for (const id of v.teile) teile.add(id);
+  }
+  const neu = hof.bauteile.find((b) => b.id === neuId);
+  const kandidaten = [...teile].filter((id) => id !== neuId).sort((p, q) => q - p);
+  if (neu && ctx.cfg.verbundTypen.includes(neu.typ)) kandidaten.unshift(neu.id);
+  // Bestehende Teile unter dem Mindestmaß müssen verschmolzen bleiben; das neue Teil prüft `baueMitBelegung` selbst
+  const klein = hof.bauteile.filter((b) => b.id !== neuId && (a.verbundVon.get(b.id)?.teile.length ?? 0) > 1 && unterMindestmass(b.typ, b, ctx));
+  for (const ids of auswahlen(kandidaten)) {
+    const probe = mitGetrennten(hof, ids);
+    if (klein.length) {
+      const nachher = analysiereHof(probe, ctx).verbundVon;
+      if (klein.some((b) => nachher.get(b.id)!.teile.length < 2)) continue;
+    }
+    if (ok(probe)) return ids;
+  }
+  return null;
+}
+
+/**
+ * Bauen im Editor mit Schutz der belegten Plätze (A3d-17), für jeden Bauteiltyp: Auch ein Fahrweg kann Flächen
+ * verschmelzen lassen. Verlöre ein Bus seinen Platz, bleiben Teile eigenständig, zuerst das neue; hilft das nicht, wird
+ * nicht gebaut. Busse, die schon vorher keinen gültigen Platz hatten, zählen dabei nicht. Ein Teil unter dem Mindestmaß
+ * wird nur gebaut, wenn es tatsächlich mit einem Nachbarn verschmilzt (A3d-19; Regression Prüfung 3d, B4). Geprüft wird
+ * an einer Kopie des Hofs; erst dann wird gebaut und abgebucht. `getrennt` nennt alle Teile, die eigenständig wurden.
  */
 export function baueMitBelegung(
   hof: Betriebshof, kasse: Kasse, typ: BauteilTyp, r: Rechteck, belegung: Belegung[], ctx: HofKontext, flaeche?: FlaechenWahl,
-): BauErgebnis & { eigenstaendig?: boolean } {
+): BauErgebnis & { eigenstaendig?: boolean; getrennt?: number[] } {
   const probe = structuredClone(hof);
   const p = bauen(probe, { kontostandEur: kasse.kontostandEur }, typ, r, ctx, flaeche);
   if (!p.ok) return p;
-  const eigenstaendig = anbauVerschiebtBelegte(probe, p.bauteil.id, belegung, ctx);
-  if (eigenstaendig) p.bauteil.eigenstaendig = true;
+  const vorher = belegung.length ? analysiereHof(hof, ctx) : null;
+  const gueltige = vorher ? belegung.filter((b) => platzFrei(hof, vorher, belegung, b.mass, b.platz, ctx.cfg, b.busId)) : [];
+  const getrennt = schuetzeBelegte(probe, gueltige, ctx, p.bauteil.id);
+  if (!getrennt) return { ok: false, fehler: "belegterPlatz" };
+  trenneTeile(probe, getrennt);
   if (unterMindestmass(typ, r, ctx) && (analysiereHof(probe, ctx).verbundVon.get(p.bauteil.id)?.teile.length ?? 0) < 2) return { ok: false, fehler: "zuKlein" };
   const e = bauen(hof, kasse, typ, r, ctx, flaeche);
-  if (e.ok && eigenstaendig) e.bauteil.eigenstaendig = true;
-  return e.ok ? { ...e, eigenstaendig } : e;
+  if (!e.ok) return e;
+  trenneTeile(hof, getrennt);
+  return { ...e, eigenstaendig: getrennt.includes(e.bauteil.id), getrennt };
 }
 
 /**
@@ -205,12 +263,39 @@ export function umzuegeBeimAbriss(hof: Betriebshof, bauteilId: number, belegung:
   return umzug;
 }
 
+/** Abriss mit allen Folgen für die Busse: neue Plätze je Bus (A3d-18, A3d-11) und Teile, die eigenständig werden (A3d-17). */
+export interface AbrissPlan {
+  umzug: Map<number, PlatzRef>;
+  getrennt: number[];
+}
+
+/**
+ * Plant den Abriss eines Bauteils, ohne den Hof zu ändern; null, wenn danach ein Bus keinen gültigen Platz mehr hätte
+ * (A3-22, A3d-13, A3d-18). Verschmelzen durch den Abriss andere Flächen (zum Beispiel, wenn eine L-Form zum Rechteck
+ * wird), bleiben sie getrennt, soweit belegte Plätze das brauchen (A3d-17).
+ */
+export function planeAbriss(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): AbrissPlan | null {
+  if (!belegung.length) return { umzug: new Map(), getrennt: [] };
+  // Umzüge nach dem Abriss; dieselben Merkmale gelten für den Hof davor, damit die Umzüge mit ihnen rechnen
+  const umzuege = (probe: Betriebshof): Map<number, PlatzRef> | null => {
+    const vor: Betriebshof = { ...hof, bauteile: hof.bauteile.map((b) => probe.bauteile.find((x) => x.id === b.id) ?? b) };
+    const umzug = umzuegeBeimAbriss(vor, bauteilId, belegung, ctx);
+    if (!umzug) return null;
+    const neu = belegung.map((b) => (umzug.has(b.busId) ? { ...b, platz: umzug.get(b.busId)! } : b));
+    return alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), neu, ctx.cfg) ? umzug : null;
+  };
+  const rest: Betriebshof = { ...hof, bauteile: hof.bauteile.filter((x) => x.id !== bauteilId) };
+  const ohneSchutz = umzuege(rest);
+  if (ohneSchutz) return { umzug: ohneSchutz, getrennt: [] };
+  // Schutz nur für Busse auf unbeteiligten Teilen; auf dem Verbund des abgerissenen Teils entscheiden die Umzüge
+  const verbundVon = analysiereHof(hof, ctx).verbundVon;
+  const unbeteiligt = belegung.filter((b) => verbundVon.get(b.platz.id) !== verbundVon.get(bauteilId));
+  if (!unbeteiligt.length) return null;
+  const getrennt = schuetzeBelegte(rest, unbeteiligt, ctx, undefined, (probe) => umzuege(probe) !== null);
+  return getrennt && { umzug: umzuege(mitGetrennten(rest, getrennt))!, getrennt };
+}
+
 /** Darf das Bauteil abgerissen werden? Nein, wenn danach ein Bus keinen gültigen Platz mehr hätte (A3-22, A3d-13, A3d-18). */
 export function abrissErlaubt(hof: Betriebshof, bauteilId: number, belegung: Belegung[], ctx: HofKontext): boolean {
-  if (!belegung.length) return true;
-  const umzug = umzuegeBeimAbriss(hof, bauteilId, belegung, ctx);
-  if (!umzug) return false;
-  const neu = belegung.map((b) => (umzug.has(b.busId) ? { ...b, platz: umzug.get(b.busId)! } : b));
-  const probe: Betriebshof = { ...hof, bauteile: hof.bauteile.filter((x) => x.id !== bauteilId) };
-  return alleBusseHabenPlatz(probe, analysiereHof(probe, ctx), neu, ctx.cfg);
+  return planeAbriss(hof, bauteilId, belegung, ctx) !== null;
 }

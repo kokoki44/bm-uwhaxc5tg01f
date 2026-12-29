@@ -6,7 +6,7 @@ import {
 } from "../depot/hof";
 import { kontakt, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { abrissErlaubt, aendereFlaeche, baueMitBelegung, umzuegeBeimAbriss, type Belegung, type PlatzRef } from "../fleet/plaetze";
+import { aendereFlaeche, baueMitBelegung, planeAbriss, trenneTeile, type Belegung, type PlatzRef } from "../fleet/plaetze";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung } from "../depot/stellflaeche";
 import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
@@ -243,14 +243,14 @@ export function oeffneEditor(k: EditorKontext): void {
 
   function versucheBau(r: { x: number; y: number; b: number; t: number }) {
     if (werkzeug === "auswahl") return;
-    // Anbau: eigenständig, wenn er belegte Plätze verschieben würde (A3d-17); unter dem Mindestmaß nur, wenn er verschmilzt (A3d-19)
+    // Belegte Plätze bleiben: Verschöbe der Bau welche, bleiben Teile eigenständig (A3d-17); unter dem Mindestmaß nur, wenn er verschmilzt (A3d-19)
     const e = baueMitBelegung(hof, k.spiel, werkzeug, r, k.belegung?.() ?? [], k.ctx, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
     if (!e.ok) {
       const m = mindestmass(werkzeug, k.ctx);
       melde(t(`editor.baufehler.${e.fehler}` as TextKey, { kurz: zahl(m.kurz), lang: zahl(m.lang) }));
       return;
     }
-    if (e.eigenstaendig) {
+    if (e.getrennt?.length) {
       melde(`${t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) })} ${t("editor.nichtVerschmolzen.belegt")}`, true);
     } else melde(t("editor.gebaut", { name: bezeichnung(e.bauteil), kosten: euro(e.kostenEur) }), true);
     ausgewaehlt = e.bauteil.id;
@@ -364,7 +364,8 @@ export function oeffneEditor(k: EditorKontext): void {
     const abriss = h("button", { type: "button", "data-testid": "auswahl-abreissen", text: t("editor.abreissen", { erstattung: euro(erstattung) }) });
     abriss.addEventListener("click", () => {
       // Ein Bauteil, ohne das ein Bus keinen gültigen Platz mehr hätte, bleibt stehen (Annahme A3-22)
-      if (!abrissErlaubt(hof, b.id, k.belegung?.() ?? [], k.ctx)) {
+      const plan = planeAbriss(hof, b.id, k.belegung?.() ?? [], k.ctx);
+      if (!plan) {
         melde(t("editor.abrissBelegt", { name: bezeichnung(b) }));
         return;
       }
@@ -374,13 +375,15 @@ export function oeffneEditor(k: EditorKontext): void {
         return;
       }
       // Busse im abgerissenen Hallenteil wechseln in ein verbleibendes Teil desselben Verbunds (A3d-18)
-      const umzug = umzuegeBeimAbriss(hof, b.id, k.belegung?.() ?? [], k.ctx);
-      for (const [busId, platz] of umzug ?? []) {
+      for (const [busId, platz] of plan.umzug) {
         const bus = k.spiel.fuhrpark.busse.find((x) => x.id === busId);
         if (bus) bus.platz = platz;
       }
+      // Flächen, die durch den Abriss verschmelzen und belegte Plätze verschieben würden, bleiben getrennt (A3d-17)
+      trenneTeile(hof, plan.getrennt);
       const e = abreissen(hof, k.spiel, b.id, cfg);
-      melde(t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e ?? 0) }), true);
+      const text = t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e ?? 0) });
+      melde(plan.getrennt.length ? `${text} ${t("editor.nichtVerschmolzen.belegt")}` : text, true);
       ausgewaehlt = null;
       aenderung();
     });
