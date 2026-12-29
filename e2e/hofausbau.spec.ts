@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import config from "../src/config/config.json" with { type: "json" };
-import { spielMitHofUndBus } from "./hilfen";
+import { kaufePlan, spielMitHofUndBus } from "./hilfen";
 
 // Oberflächentest Etappe 3d: Bauteil-Verbund und Stellplatzfläche im Betriebshof-Editor. Bauen per Eingabefeldern und
 // Auswahllisten (ohne Maus), Klick auf einen Platz zeigt Weg und Zeit, "nicht verschmolzen", Umsetzen auf die Fläche,
@@ -101,6 +101,7 @@ test("Alte Fläche mit Plätzen für 12-m-Busse: \"Bisherige Größe\" ist vorau
   await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 100");
   await baue(page, "fahrweg", { x: 46, y: 23, b: 4, t: 77 });
   await baue(page, "stellflaeche", { x: 6, y: 40, b: 40, t: 31 });
+  await kaufePlan(page);
   // Spielstand wie vor der Korrektur: Platz 3,45 × 13,5 m. Im Einrichtungsdialog läuft kein Spiel, das speichern könnte
   await page.evaluate(() => (window as unknown as { __spieltest: { speichern(): Promise<boolean> } }).__spieltest.speichern());
   await page.reload();
@@ -162,6 +163,7 @@ test("Belegte Plätze schützen und wieder lösen: Anbau bleibt getrennt, Reihen
   const meldung = page.getByTestId("editor-meldung"), liste = page.getByTestId("editor-liste");
   /** Setzt Bus 1 außerhalb des Editors auf den Platz mit diesem Namen um und öffnet den Editor wieder. */
   const setzeUm = async (platz: RegExp) => {
+    await kaufePlan(page);
     await page.getByTestId("editor-schliessen").click();
     await page.getByTestId("menu-fahrzeuge").click();
     const fz = page.getByTestId("fenster-fahrzeuge");
@@ -172,6 +174,8 @@ test("Belegte Plätze schützen und wieder lösen: Anbau bleibt getrennt, Reihen
     await fz.getByTestId("fenster-schliessen").click();
     await page.getByTestId("menu-betriebshof").click();
     await expect(page.getByTestId("editor")).toBeVisible();
+    // Das Lösen der Merkmale beim Öffnen ist keine Planung
+    await expect(page.getByTestId("plan-grund")).toContainText("Noch nichts geplant");
   };
   await page.getByTestId("menu-betriebshof").click();
   await page.getByTestId("zukauf-seite").selectOption("s");
@@ -283,7 +287,7 @@ test("Vorschau beim Ziehen einer Stellplatzfläche: Plätze, Gassen, Zahl und Ko
   await ziehe(46, 85);
   await zeigt(22, 1);
   await page.mouse.up();
-  await expect(page.getByTestId("editor-meldung")).toContainText("gebaut für 192.000");
+  await expect(page.getByTestId("editor-meldung")).toContainText("geplant für 192.000");
   await expect(rahmen).toHaveCount(0);
   await expect(muster).toHaveCount(0);
   await expect(page.getByTestId("flaeche-muster").getByTestId("flaeche-platz")).toHaveCount(22);
@@ -305,18 +309,22 @@ test("Vorschau beim Ziehen einer Stellplatzfläche: Plätze, Gassen, Zahl und Ko
   await expect(rahmen).toHaveAttribute("stroke", farbe("text"));
   await ziehe(6, 85);
   await page.mouse.up();
-  // Reicht das Geld nicht, steht das schon beim Ziehen da
+  // Reicht das Geld nicht, lässt sich trotzdem planen: normale Vorschau, die Leiste sperrt den Kauf und nennt den Betrag
   await page.getByTestId("zukauf-meter").fill("30");
   await page.getByTestId("zukauf-kaufen").click();
   await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 130");
   await ziehe(6, 102);
   await page.mouse.down();
   await ziehe(46, 122);
-  await expect(kosten).toContainText("⚠ Der Kontostand reicht dafür nicht.");
-  await expect(rahmen).toHaveAttribute("stroke", farbe("nichtVerbunden"));
-  await zeigt(0, 0);
-  await ziehe(6, 102);
+  await expect(kosten).toContainText("96.000");
+  await expect(kosten).not.toContainText("⚠");
+  await expect(rahmen).toHaveAttribute("stroke", farbe("text"));
+  await zeigt(11, 1);
   await page.mouse.up();
+  await expect(page.locator("[data-bauteil]")).toHaveCount(bauteile + 2);
+  await expect(page.getByTestId("plan-grund")).toContainText(/⚠ Kauf gesperrt: Der Kontostand reicht nicht, es fehlen [\d.]+,\d{2}\s€\./);
+  await expect(page.getByTestId("plan-kaufen")).toBeDisabled();
+  await page.getByTestId("plan-zurueck").click();
   // Andere Bauteile wie bisher: nur der Rahmen, die Felder ändern sich erst beim Loslassen
   await page.getByTestId("werkzeug-lager").check();
   const vorher = await page.getByTestId("e-b").inputValue();
@@ -451,6 +459,7 @@ test("Hofausbau: Stellplatzfläche, Weg zu einem Platz, Verbund, nicht verschmol
   await page.getByTestId("editor-liste").locator("button").last().click();
   await page.getByTestId("auswahl-abreissen").click();
   await expect(page.getByTestId("editor-hinweise")).toHaveCount(0);
+  await kaufePlan(page);
   await page.getByTestId("editor-schliessen").click();
 
   // Bus auf die Fläche umsetzen (Fahrzeugfenster, Auswahlliste)

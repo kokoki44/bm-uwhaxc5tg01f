@@ -5,6 +5,7 @@ import type { KatalogErgebnis } from "./catalog/katalog";
 import type { OptionenErgebnis } from "./catalog/optionen";
 import { belegung, busMass, kreisVon, marktOptionen } from "./fleet/fuhrpark";
 import { schuetzeNachLaden } from "./fleet/plaetze";
+import { geplanteBelegung } from "./fleet/plan";
 import { fortschreiben, starteMarkt, type SpielKontext } from "./game/spiel";
 import { oeffneFahrzeuge } from "./ui/fahrzeuge";
 import { oeffneFahrzeugmarkt } from "./ui/fahrzeugmarkt";
@@ -15,12 +16,12 @@ import { config } from "./config";
 import { analysiereHof } from "./depot/analyse";
 import { busMasseAusKatalog, type HofKontext } from "./depot/hof";
 import { standorteSichtbar, zeigeGrundstueck, zeigeStandorte } from "./map/map";
-import { oeffneEditor } from "./ui/editor";
+import { aktualisiereEditorKonto, oeffneEditor } from "./ui/editor";
 import { katalogFehlerZeilen, katalogStatus, optionenStatus, zeigeKatalogFehler, zeigeOptionenFehler } from "./ui/katalogfenster";
 import { oeffneStandortliste, standortKlick, type StandortKontext } from "./ui/standortwahl";
 import { hofZuGeo, rechteckRing, torAnbindung } from "./world/standorte";
 import { neuesSpiel, type GemeindeQuelle, type SpielZustand } from "./game/setup";
-import { ladeSpielstand, SpielstandFehler, spielstandDaten, spielstandInfo, type SpielstandDaten } from "./game/spielstand";
+import { ladeSpielstand, SpielstandFehler, spielstandDaten, spielstandInfo, type LadeHinweis, type SpielstandDaten } from "./game/spielstand";
 import { linieVonBus } from "./linien/linien";
 import { bereinigeAnschluesse } from "./linien/speichern";
 import { LocalProj } from "./world/geo";
@@ -149,10 +150,11 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
   // Spielstand laden (Weiterspielen) oder neues Spiel. Der Katalog muss dafür bekannt sein.
   const katalog = await katalogLaden;
   const optionen = await optionenLaden;
+  const ladeHinweise: LadeHinweis[] = [];
   if (weiter) {
     try {
       if (world.gemeinde.name !== (weiter.payload as SpielstandDaten).gemeinde.name) throw new SpielstandFehler(t("setup.andereGemeinde", { gemeinde: world.gemeinde.name }));
-      spiel = ladeSpielstand(weiter, new Set(katalog.modelle.map((m) => m.modell_id!)));
+      spiel = ladeSpielstand(weiter, new Set(katalog.modelle.map((m) => m.modell_id!)), ladeHinweise);
       // Anschlüsse ans Straßennetz gegen die geladene Karte prüfen (Karten sind nur referenziert)
       const b = world.bbox;
       bereinigeAnschluesse(spiel.netz, world.network, new LocalProj((b[0] + b[2]) / 2, (b[1] + b[3]) / 2), config.stops.fangradiusM);
@@ -204,7 +206,12 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
   // Neues Spiel: Gebrauchtmarkt füllen; ein geladener Stand bringt seine Angebote mit
   if (!weiter) starteMarkt(sp, spielKontext);
   // Geladener Stand: Busse auf Stellplatzflächen behalten ihren Platz, auch wenn Flächen heute anders verschmelzen (A3d-17)
-  else if (sp.betriebshof) schuetzeNachLaden(sp.betriebshof, belegung(sp.fuhrpark, modelle), hofKontext);
+  else if (sp.betriebshof) {
+    const gebaut = sp.betriebshof, belegt = belegung(sp.fuhrpark, modelle);
+    schuetzeNachLaden(gebaut, belegt, hofKontext);
+    // Im offenen Plan ebenso, mit den Plätzen, auf denen die Busse nach dem Kauf stünden
+    if (sp.hofplan) schuetzeNachLaden(sp.hofplan.hof, geplanteBelegung(sp.hofplan, { gebaut, belegung: belegt, ctx: hofKontext }), hofKontext);
+  }
 
   // Simulations-Worker: bekommt das Straßennetz einmal und rechnet Linien ohne Netzzugriff (Kriterium 13)
   const basisZeit = sp.zeit;
@@ -215,7 +222,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     kopf.setzeZeit(jetzt);
     // Ereignisse der Spielzeit (Wochenwechsel, Monatsende) genau einmal, auch bei 600-fach
     const ereignisse = fortschreiben(sp, jetzt, spielKontext);
-    if (ereignisse.length) kopf.setzeKontostand(sp.kontostandEur);
+    if (ereignisse.length) zeigeKonto();
     // Bewerber erscheinen im Lauf des Tages: offene Fenster zu jeder vollen Spielstunde und nach Ereignissen neu zeichnen
     const stunde = Math.floor(jetzt / 3600000);
     if (ereignisse.length || stunde !== letzteStunde) aktualisiereFenster();
@@ -229,10 +236,15 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     tempo: (stufe) => setzeTempo(stufe === 0 ? zeitsteuerung.pause() : zeitsteuerung.setzeStufe(stufe)),
     hilfe: zeigeHilfe,
   });
+  /** Kontostand in der Kopfzeile und, wenn er offen ist, in der Leiste des Betriebshof-Editors. */
+  const zeigeKonto = () => {
+    kopf.setzeKontostand(sp.kontostandEur);
+    aktualisiereEditorKonto();
+  };
   const ui: SpielUi = {
     spiel: sp,
     k: spielKontext,
-    kontoGeaendert: () => kopf.setzeKontostand(sp.kontostandEur),
+    kontoGeaendert: zeigeKonto,
     betriebshof: () => (sp.betriebshof ? hofEditor() : oeffneStandortliste(standortKontext)),
   };
   const lu = baueLinienUi({ ...ui, map, world, sim, modelle });
@@ -251,7 +263,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     map,
     world,
     spiel: sp,
-    kontoGeaendert: () => kopf.setzeKontostand(sp.kontostandEur),
+    kontoGeaendert: zeigeKonto,
     gekauft: () => hofEditor(),
   };
   const hofAufKarte = () => {
@@ -272,7 +284,8 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
       spiel: sp,
       ctx: hofKontext,
       world,
-      kontoGeaendert: () => kopf.setzeKontostand(sp.kontostandEur),
+      kontoGeaendert: zeigeKonto,
+      planGeaendert: () => void speichern(),
       geschlossen: () => (hofAufKarte(), map.resize()),
       belegung: () => belegung(sp.fuhrpark, modelle),
       // Busse in der Farbe ihrer Linie (Konzept: Optik), sonst in ihrer Lackierung; die Liniennummer steht dabei
@@ -321,7 +334,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
     (window as unknown as { __spieltest: unknown }).__spieltest = {
       vorspulenTage: (tage: number) => {
         fortschreiben(sp, sp.zeit + tage * 86400000, spielKontext);
-        kopf.setzeKontostand(sp.kontostandEur);
+        zeigeKonto();
         aktualisiereFenster();
       },
       speichern,
@@ -345,6 +358,7 @@ async function starteEinrichtung(hinweis = ""): Promise<void> {
       h("p", { text: t("regelwerk.fenster.text", { datei: regelwerk.datei }) }),
       h("ul", { class: "rollen kurz", "data-testid": "regelwerk-fehler" }, ...rwFehler.map((x) => h("li", { text: x }))),
     ));
+  if (ladeHinweise.includes("planVerworfen")) oeffneFenster("hofplan", t("plan.ladenTitel"), h("p", { text: t("plan.ladenVerworfen") }), { links: true });
   if (sp.betriebshof) {
     standorteSichtbar(map, false);
     hofAufKarte();

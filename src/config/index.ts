@@ -297,7 +297,7 @@ export interface BetriebshofConfig {
      * mit zwei Fingern, Anteil des Ausschnitts je Pfeiltaste, Bewegung in Bildpunkten, die noch als Klick gilt.
      */
     zoom: Record<"minAusschnittM" | "knopfStufe" | "radStufe" | "radZeilePx" | "radHoechstPx" | "aufziehenFaktor" | "verschiebenAnteil" | "klickToleranzPx", number>;
-    farben: Record<"grund" | "grundRand" | "raster" | "bauteilRand" | "text" | "torRand" | "nichtVerbunden" | "auswahl" | "weg", string>;
+    farben: Record<"grund" | "grundRand" | "raster" | "bauteilRand" | "text" | "torRand" | "nichtVerbunden" | "auswahl" | "weg" | "geplant", string>;
   };
   seitenabstandM: number;
   rangierraumM: number;
@@ -306,6 +306,8 @@ export interface BetriebshofConfig {
   gebaeudeKontaktMinM: number;
   /** Planen im Editor: so viele Schritte lassen sich höchstens zurücknehmen, sie stehen mit im Spielstand (A3d-24). */
   planSchritteMax: number;
+  /** So viele Busse nennt die Leiste des Editors, wenn sie den Kauf sperren; die übrigen als Zahl. */
+  planBusseGenannt: number;
   /** Einzelner Stellplatz: größte Lücke zu Fahrweg oder Tor, bis zu der er sich unter dem Zeiger bündig anlegt (A3d-21). */
   stellplatzEinrastenM: number;
   /** Bauteil-Verbund: gemeinsame Kante, ab der zwei Rechtecke gleichen Typs ein Bauteil werden (Konzept: 1 m, A3d-1). */
@@ -393,6 +395,7 @@ export function validateConfig(c: unknown): Config {
   if (!(b.hofGeschwindigkeitKmh > 0) || !(b.abrissErstattung >= 0 && b.abrissErstattung <= 1)) bad("betriebshof");
   if (!(b.wendeflaecheMinM > 0)) bad("betriebshof.wendeflaecheMinM");
   if (!Number.isInteger(b.planSchritteMax) || b.planSchritteMax < 1) bad("betriebshof.planSchritteMax");
+  if (!Number.isInteger(b.planBusseGenannt) || b.planBusseGenannt < 1) bad("betriebshof.planBusseGenannt");
   if (!(b.stellplatzEinrastenM >= 0)) bad("betriebshof.stellplatzEinrastenM");
   if (!(b.verbundKontaktMinM > 0) || !Array.isArray(b.verbundTypen) || b.verbundTypen.some((x) => ["tor", "fahrweg", "stellplatz", "ladeplatz"].includes(x))) bad("betriebshof.verbund");
   const sf = b.stellflaeche;

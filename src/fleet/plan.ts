@@ -102,6 +102,9 @@ export function planLeer(plan: HofPlan, gebaut: Betriebshof): boolean {
   return !neu.length && !entfernt.length && !geaendert.length && gleich(plan.hof.grundstueck.flaeche, gebaut.grundstueck.flaeche);
 }
 
+/** Ist etwas geplant oder lässt sich noch etwas zurücknehmen? Nur dann wird der Plan gespeichert und beim Öffnen des Editors fortgesetzt. */
+export const planOffen = (plan: HofPlan, gebaut: Betriebshof): boolean => plan.schritte.length > 0 || !planLeer(plan, gebaut);
+
 /**
  * Gehört der Plan zu diesem gebauten Hof? Nein, wenn der Hof am Plan vorbei bebaut, abgerissen oder erweitert wurde: Dann
  * könnte dieselbe Id zwei verschiedene Teile meinen, und die Kosten wären falsch. Auch der Preis des Zukaufs muss stimmen.

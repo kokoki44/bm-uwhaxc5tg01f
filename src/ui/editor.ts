@@ -1,13 +1,17 @@
 import { config } from "../config";
-import { analysiereHof, teilabrissLaesstMindestmass, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
+import { analysiereHof, type HofAnalyse, type HofMeldung, type Kapazitaet } from "../depot/analyse";
 import {
-  abreissen, BAUTEIL_TYPEN, baukostenEur, groessterJeBauart, mindestmass, passtBus, pruefeLage, setzeLadeleistung, zukaufHoechstM, zukaufKostenEur,
+  BAUTEIL_TYPEN, baukostenEur, groessterJeBauart, mindestmass, passtBus, pruefeLage, zukaufHoechstM, zukaufKostenEur,
   type BauFehler, type Bauteil, type BauteilTyp, type Betriebshof, type HofKontext,
 } from "../depot/hof";
 import { platzAbEcke, platzMass, platzUmPunkt, type PlatzLage } from "../depot/platz";
 import { kontakt, type Rechteck, type Seite } from "../depot/rechteck";
 import { berechneWege, type HofWege } from "../depot/wege";
-import { aendereFlaeche, anzahlUmgesetzt, baueMitBelegung, hallenplatzJeBus, planeAbriss, loeseMerkmale, planeFlaechenAenderung, wendeSchutzAn, zukaufenMitBelegung, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
+import { aendereFlaeche, hallenplatzJeBus, loeseMerkmale, planeFlaechenAenderung, type Belegung, type Geloest, type PlatzRef, type Schutz } from "../fleet/plaetze";
+import {
+  geplanteBelegung, kaufePlan, neuerPlan, planAendereFlaeche, planBaue, planKaufeZu, planLeer, planOffen, planReisseAb, planSetzeLadeleistung, planUnterschied, planZurueck, pruefePlanKauf, verwerfePlan,
+  type HofPlan, type KaufPruefung, type PlanKontext, type SchrittFolgen,
+} from "../fleet/plan";
 import { stellflaechenMuster, ungenutztM2, type Aufstellung, type FlaechenMuster } from "../depot/stellflaeche";
 import { laengsterBus, platzbedarf, standardFlaeche, type FlaechenWahl } from "../depot/hof";
 import type { SpielZustand } from "../game/setup";
@@ -23,9 +27,11 @@ export interface EditorKontext {
   ctx: HofKontext;
   world: World;
   kontoGeaendert(): void;
+  /** Nach jedem Schritt im Plan und nach dem Kauf: gleich speichern, damit er ein Neuladen der Seite übersteht. */
+  planGeaendert?(): void;
   /** Editor wurde geschlossen (zurück zur Karte). */
   geschlossen(): void;
-  /** Busse auf ihren Plätzen (für die Prüfung vor dem Abriss). */
+  /** Busse auf ihren jetzigen Plätzen im gebauten Hof. */
   belegung?(): Belegung[];
   /** Busse zum Zeichnen: Id, Platz, Maße, Lackierung, Flottennummer. */
   busse?(): { busId: number; platz: PlatzRef; laengeM: number; breiteM: number; farbe: string; flottennummer: string }[];
@@ -50,7 +56,7 @@ interface Zeigerort {
   clientY: number;
 }
 
-let offen: { el: HTMLElement; schliessen(): void } | null = null;
+let offen: { el: HTMLElement; schliessen(): void; kontoAnzeigen(): void } | null = null;
 
 export function editorOffen(): boolean {
   return offen !== null;
@@ -58,6 +64,11 @@ export function editorOffen(): boolean {
 
 export function schliesseEditor(): void {
   offen?.schliessen();
+}
+
+/** Nach einer Buchung aus dem Spiel: "Kontostand danach" und die Kaufsperre im offenen Editor folgen dem Konto. */
+export function aktualisiereEditorKonto(): void {
+  offen?.kontoAnzeigen();
 }
 
 /** Text zur Kapazität eines Bauteils. */
@@ -80,19 +91,47 @@ export function kapazitaetText(k: Kapazitaet): string {
   }
 }
 
-/** Betriebshof-Editor: eigene Ansicht, getrennt von der Karte. */
+/**
+ * Betriebshof-Editor: eigene Ansicht, getrennt von der Karte. Er zeigt und ändert den geplanten Hof; der gebaute Hof, das
+ * Konto und die Plätze der Busse ändern sich erst mit "Kauf bestätigen" (A3d-24).
+ */
 export function oeffneEditor(k: EditorKontext): void {
   schliesseEditor();
-  const hof: Betriebshof = k.spiel.betriebshof!;
+  const gebaut: Betriebshof = k.spiel.betriebshof!;
+  const planKontext: PlanKontext = {
+    gebaut,
+    get belegung() {
+      return k.belegung?.() ?? [];
+    },
+    ctx: k.ctx,
+    grundstueck: config.grundstueck,
+  };
+  // Busse können seit dem letzten Mal verkauft oder umgesetzt sein: Merkmale lösen, die keinen Platz mehr schützen (A3d-17).
+  // Das ist keine Planung: Ohne offenen Plan geschieht es am gebauten Hof, danach beginnt der Plan als dessen Kopie. Ein
+  // offener Plan bleibt unberührt, dort löst sie der nächste Schritt und steht damit im Verlauf.
+  const offenerPlan = k.spiel.hofplan && planOffen(k.spiel.hofplan, gebaut) ? k.spiel.hofplan : null;
+  const beimOeffnen: Geloest = offenerPlan ? { verschmolzen: [], gedreht: [] } : loeseMerkmale(gebaut, planKontext.belegung, k.ctx);
+  const plan: HofPlan = (k.spiel.hofplan = offenerPlan ?? neuerPlan(gebaut));
+  /** Der geplante Hof. Kauf und Verwerfen ersetzen ihn, `rechne` liest ihn neu. */
+  let hof: Betriebshof = plan.hof;
   let werkzeug: BauteilTyp | "auswahl" = "auswahl";
   let raster = cfg.rasterStandard;
   let ausgewaehlt: number | null = null;
   /** Gewählter Platz einer Stellplatzfläche, "Verbund-Id:Nummer" (Klick oder Auswahlliste zeigt Weg und Zeit). */
   let ausgewaehlterPlatz: string | null = null;
-  // Busse können seit dem letzten Mal verkauft oder umgesetzt sein: Merkmale lösen, die keinen Platz mehr schützen (A3d-17)
-  const beimOeffnen = loeseMerkmale(hof, k.belegung?.() ?? [], k.ctx);
-  let analyse: HofAnalyse = analysiereHof(hof, k.ctx);
-  let wege: HofWege = berechneWege(hof, analyse, cfg);
+  let analyse: HofAnalyse;
+  let wege: HofWege;
+  /** Busse, wie sie nach dem Kauf stünden. */
+  let belegt: Belegung[];
+  let unterschied: ReturnType<typeof planUnterschied>;
+  const rechne = () => {
+    hof = plan.hof;
+    analyse = analysiereHof(hof, k.ctx);
+    wege = berechneWege(hof, analyse, cfg);
+    belegt = geplanteBelegung(plan, planKontext);
+    unterschied = planUnterschied(plan, gebaut);
+  };
+  rechne();
 
   // Linke Spalte: Werkzeuge
   const meldung = h("p", { class: "meldung", role: "status", "aria-live": "polite", "data-testid": "editor-meldung" });
@@ -157,7 +196,7 @@ export function oeffneEditor(k: EditorKontext): void {
   seiteWahl.addEventListener("change", zukaufInfoSetzen);
   zukaufM.addEventListener("input", zukaufInfoSetzen);
   zukaufKnopf.addEventListener("click", () => {
-    const e = zukaufenMitBelegung(hof, k.spiel, seiteWahl.value as Seite, Number(zukaufM.value), config.grundstueck, k.belegung?.() ?? [], k.ctx);
+    const e = planKaufeZu(plan, planKontext, seiteWahl.value as Seite, Number(zukaufM.value));
     if (e.ok) aenderung(t("editor.zukaufOk", { kosten: euro(e.kostenEur) }), e);
     else melde(t(`editor.zukaufFehler.${e.fehler}` as TextKey, { max: zahl(config.grundstueck.hoechstflaecheM2), ha: zahl(config.grundstueck.hoechstflaecheM2 / 10000), verhaeltnis: config.grundstueck.maxSeitenverhaeltnis }));
   });
@@ -193,9 +232,48 @@ export function oeffneEditor(k: EditorKontext): void {
   const summen = h("div", { "data-testid": "editor-summen" });
   const auswahl = h("div", { "data-testid": "editor-auswahl" });
   const liste = h("div", { class: "rollen kurz", "data-testid": "editor-liste" });
-  const rechts = h("aside", { class: "editor-rechts" }, pruefung, auswahl, summen, h("h3", { text: t("editor.bauteile") }), liste);
+  const abrissListe = h("div", { "data-testid": "plan-abriss" });
+  const rechts = h("aside", { class: "editor-rechts" }, pruefung, auswahl, summen, h("h3", { text: t("editor.bauteile") }), abrissListe, liste);
 
-  const el = h("section", { id: "editor", "data-testid": "editor", "aria-label": t("editor.titel") }, links, mitte, rechts);
+  // Leiste unten: Kosten des Plans und Kauf. Die Elemente bleiben stehen, damit der Fokus beim Neuzeichnen nicht verloren geht
+  const planWert = (id: string, name: string) => {
+    const wert = h("dd", { "data-testid": `plan-${id}` });
+    return [wert, h("div", {}, h("dt", { text: name }), wert)] as const;
+  };
+  const [planNeu, zeileNeu] = planWert("neu", t("plan.neu"));
+  const [planZukauf, zeileZukauf] = planWert("zukauf", t("plan.zukauf"));
+  const [planErstattung, zeileErstattung] = planWert("erstattung", t("plan.erstattung"));
+  const [planSumme, zeileSumme] = planWert("summe", t("plan.summe"));
+  const [planDanach, zeileDanach] = planWert("danach", t("plan.danach"));
+  const planKnopf = (id: string, text: string, tun: () => void, attrs: Record<string, string | boolean> = {}) => {
+    const b = h("button", { type: "button", "data-testid": `plan-${id}`, "aria-describedby": "e-plangrund", text, ...attrs });
+    b.addEventListener("click", tun);
+    return b;
+  };
+  const kaufKnopf = planKnopf("kaufen", t("plan.kaufen"), () => bestaetigeKauf(), { class: "primaer" });
+  const zurueckKnopf = planKnopf("zurueck", t("plan.zurueck"), () => {
+    if (!planZurueck(plan)) return;
+    planErsetzt(t("plan.zurueckOk"));
+    behalteFokus(zurueckKnopf);
+  });
+  const verwerfenKnopf = planKnopf("verwerfen", t("plan.verwerfen"), () => {
+    frageVerwerfen(!!verwerfenJa.hidden);
+    if (!verwerfenJa.hidden) verwerfenJa.focus();
+  });
+  const verwerfenJa = planKnopf("verwerfen-ja", t("plan.verwerfenJa"), () => {
+    verwerfePlan(plan, gebaut);
+    // Der Id-Zähler beginnt wieder beim gebauten Hof: Dieselbe Id kann später ein anderes Teil meinen
+    ausgewaehlt = ausgewaehlterPlatz = null;
+    planErsetzt(t("plan.verworfen"));
+    ansicht.focus({ preventScroll: true });
+  }, { hidden: true });
+  const planGrund = h("p", { id: "e-plangrund", role: "status", "aria-live": "polite", "data-testid": "plan-grund" });
+  const planLeiste = h("section", { class: "editor-plan", "aria-label": t("plan.titel"), "data-testid": "editor-plan" },
+    h("dl", { class: "plan-werte" }, zeileNeu, zeileZukauf, zeileErstattung, zeileSumme, zeileDanach),
+    h("div", { class: "plan-knoepfe" }, kaufKnopf, zurueckKnopf, verwerfenKnopf, verwerfenJa),
+    planGrund);
+
+  const el = h("section", { id: "editor", "data-testid": "editor", "aria-label": t("editor.titel") }, links, mitte, rechts, planLeiste);
   document.body.append(el);
   document.body.classList.add("im-editor");
   offen = {
@@ -207,7 +285,73 @@ export function oeffneEditor(k: EditorKontext): void {
       offen = null;
       k.geschlossen();
     },
+    kontoAnzeigen: () => zeichnePlan(),
   };
+
+  /** Fragt vor dem Verwerfen nach oder nimmt die Frage zurück. */
+  function frageVerwerfen(offenlassen: boolean) {
+    verwerfenJa.hidden = !offenlassen;
+    verwerfenKnopf.textContent = t(offenlassen ? "plan.verwerfenNein" : "plan.verwerfen");
+  }
+  /** Ein Knopf, der gerade gesperrt wurde, verliert den Fokus: Er geht dann an die Draufsicht statt ins Leere. */
+  function behalteFokus(knopf: HTMLButtonElement) {
+    if (knopf.disabled) ansicht.focus({ preventScroll: true });
+  }
+
+  /** Nach Kauf, Rückgängig und Verwerfen: neu rechnen und zeichnen. Die Auswahl bleibt nur, wenn es sie noch gibt. */
+  function planErsetzt(text: string) {
+    rechne();
+    if (!hof.bauteile.some((b) => b.id === ausgewaehlt)) ausgewaehlt = null;
+    if (ausgewaehlterPlatz && !wege.flaechenPlaetze.has(ausgewaehlterPlatz)) ausgewaehlterPlatz = null;
+    frageVerwerfen(false);
+    melde(text, true);
+    zeichne();
+    zeichnePlan();
+    k.planGeaendert?.();
+  }
+
+  function bestaetigeKauf() {
+    const e = kaufePlan(plan, k.spiel, k.spiel.fuhrpark.busse, planKontext);
+    if (!e.ok) return zeichnePlan();
+    k.kontoGeaendert();
+    const s = e.kosten.summeEur;
+    planErsetzt(s === 0 ? t("plan.gekauftOhne") : t(s > 0 ? "plan.gekauft" : "plan.gekauftGutschrift", { betrag: euro(Math.abs(s)) }));
+    behalteFokus(kaufKnopf);
+  }
+
+  /** Was gegen den Kauf spricht, als Text; ohne Grund, dass erst der Kauf abbucht. */
+  function grundText({ fehler, busse, fehltEur }: KaufPruefung): string {
+    if (fehler === "hofGeaendert") return t("plan.grund.hofGeaendert");
+    if (fehler === "leer") return t(plan.schritte.length ? "plan.grund.unveraendert" : "plan.grund.leer");
+    const gruende: string[] = [];
+    if (busse.length) {
+      const nummern = new Map((k.busse?.() ?? []).map((b) => [b.busId, b.flottennummer]));
+      const namen = busse.slice(0, cfg.planBusseGenannt).map((id) => t("plan.bus", { nr: nummern.get(id) ?? id }));
+      const weitere = busse.length - namen.length;
+      const liste = namen.join(", ") + (weitere ? " " + t("plan.weitere", { n: weitere }) : "");
+      gruende.push(t(busse.length === 1 ? "plan.grund.busEins" : "plan.grund.busse", { busse: liste }), t(analyse.torSeite.size ? "plan.grund.busHilfe" : "plan.grund.torHilfe"));
+    }
+    if (fehltEur > 0) gruende.push(t("plan.grund.geldFehlt", { betrag: euro(fehltEur) }));
+    return gruende.length ? t("zeichen.warnung", { text: t("plan.gesperrt", { grund: gruende.join(" ") }) }) : t("plan.bereit");
+  }
+
+  /** Leiste des Plans: Kosten, Kontostand danach, Knöpfe und der Grund, warum sie gesperrt sind. */
+  function zeichnePlan() {
+    const p = pruefePlanKauf(plan, k.spiel, planKontext), { kosten } = p;
+    planNeu.textContent = euro(kosten.neuEur);
+    planZukauf.textContent = euro(kosten.zukaufEur);
+    planErstattung.textContent = euro(kosten.erstattungEur ? -kosten.erstattungEur : 0);
+    planSumme.textContent = euro(kosten.summeEur);
+    const danach = k.spiel.kontostandEur - kosten.summeEur;
+    planDanach.textContent = euro(danach);
+    planDanach.className = danach < 0 ? "schlecht" : "";
+    kaufKnopf.disabled = p.fehler !== null;
+    zurueckKnopf.disabled = !plan.schritte.length;
+    verwerfenKnopf.disabled = !planOffen(plan, gebaut);
+    const texte = [grundText(p), ...(p.fehler !== "leer" && !plan.schritte.length ? [t("plan.grund.verlaufEnde")] : [])].join(" ");
+    if (planGrund.textContent !== texte) planGrund.textContent = texte;
+    planGrund.className = p.fehler && p.fehler !== "leer" ? "schlecht" : "";
+  }
 
   /** Platzgrößen zur Auswahl: längster Bus im Fuhrpark (Vorgabe, wenn es Busse gibt), Standard (Vorgabe bei leerem Fuhrpark), größter Bus je Bauart (A3d-7). */
   function platzGroessen(): { wert: string; text: string; wahl: Omit<FlaechenWahl, "aufstellung"> }[] {
@@ -313,7 +457,7 @@ export function oeffneEditor(k: EditorKontext): void {
   function versucheBau(r: { x: number; y: number; b: number; t: number }) {
     if (werkzeug === "auswahl") return;
     // Belegte Plätze bleiben: Verschöbe der Bau welche, bleiben Teile eigenständig (A3d-17); unter dem Mindestmaß nur, wenn er verschmilzt (A3d-19)
-    const e = baueMitBelegung(hof, k.spiel, werkzeug, r, k.belegung?.() ?? [], k.ctx, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
+    const e = planBaue(plan, planKontext, werkzeug, r, werkzeug === "stellflaeche" ? flaechenWahl() : undefined);
     if (!e.ok) return melde(baufehlerText(e.fehler, werkzeug));
     ausgewaehlt = e.bauteil.id;
     ausFeldern = false;
@@ -321,17 +465,17 @@ export function oeffneEditor(k: EditorKontext): void {
   }
 
   /**
-   * Nach jeder Änderung am Hof: Merkmale lösen, die keinen Platz mehr schützen, außer den eben gesetzten (`schutz`), neu
-   * rechnen und melden. Die Meldung der Aktion steht zuerst, dahinter Schutz und gelöste Merkmale.
+   * Nach jedem Schritt im Plan: neu rechnen und melden. Die Meldung der Aktion steht zuerst, dahinter Schutz und gelöste
+   * Merkmale.
    */
-  function aenderung(text?: string, schutz: Partial<Schutz> = {}) {
-    const geloest = loeseMerkmale(hof, k.belegung?.() ?? [], k.ctx, new Set([...(schutz.getrennt ?? []), ...(schutz.fest?.keys() ?? [])]));
-    analyse = analysiereHof(hof, k.ctx);
-    const texte = [...(text ? [text] : []), ...schutzTexte(schutz), ...geloestTexte(geloest)];
+  function aenderung(text?: string, folgen?: SchrittFolgen) {
+    rechne();
+    const texte = [...(text ? [text] : []), ...(folgen ? [...schutzTexte(folgen), ...geloestTexte(folgen.geloest)] : [])];
     if (texte.length) melde(texte.join(" "), true);
-    wege = berechneWege(hof, analyse, cfg);
-    k.kontoGeaendert();
+    frageVerwerfen(false);
     zeichne();
+    zeichnePlan();
+    k.planGeaendert?.();
   }
 
   const meldungText = (m: HofMeldung) => {
@@ -340,10 +484,13 @@ export function oeffneEditor(k: EditorKontext): void {
   };
 
   function zeichneInfo() {
-    const a = analyse;
+    const a = analyse, neu = new Set(unterschied.neu.map((b) => b.id)), geaendert = new Set(unterschied.geaendert);
+    // Prüfung und Kapazitäten gelten für den Plan, nicht für den gebauten Hof
+    const imPlan = !planLeer(plan, gebaut);
+    const kopf = (text: string) => h("h3", { text: imPlan ? t("plan.kopf", { text }) : text });
     pruefung.replaceChildren(
       ...[
-      h("h3", { text: t("editor.pruefung") }),
+      kopf(t("editor.pruefung")),
       h("p", { class: a.gueltig ? "ok" : "schlecht", "data-testid": "editor-gueltig", text: a.gueltig ? t("editor.gueltig") : t("editor.ungueltig") }),
       a.fehler.length ? h("ul", { "data-testid": "editor-fehler" }, ...a.fehler.map((f) => h("li", { text: meldungText(f) }))) : null,
       a.warnungen.length ? h("ul", { class: "warnung", "data-testid": "editor-warnungen" }, ...a.warnungen.map((f) => h("li", { text: t("zeichen.warnung", { text: meldungText(f) }) }))) : null,
@@ -361,7 +508,7 @@ export function oeffneEditor(k: EditorKontext): void {
     const f = hof.grundstueck.flaeche;
     const sek = (x: number | null) => (x === null ? t("editor.keinWert") : t("einheit.s", { n: zahl(x) }));
     summen.replaceChildren(
-      h("h3", { text: t("editor.kapazitaeten") }),
+      kopf(t("editor.kapazitaeten")),
       h("dl", { class: "werte" },
         h("dt", { text: t("editor.sum.abstellplaetze") }), h("dd", { "data-testid": "sum-abstellplaetze", text: t("editor.sum.abstellplaetzeWert", { n: s.abstellplaetze, stell: s.stellplaetze, halle: s.hallenplaetze, flaeche: s.flaechenplaetze }) }),
         h("dt", { text: t("editor.sum.werkstatt") }), h("dd", { "data-testid": "sum-werkstatt", text: String(s.werkstattArbeitsplaetze) }),
@@ -375,7 +522,9 @@ export function oeffneEditor(k: EditorKontext): void {
       ),
     );
     const knopfFuer = (b: Bauteil) => {
-      const knopf = h("button", { type: "button", class: "listeneintrag", "aria-pressed": String(b.id === ausgewaehlt), "data-testid": `bauteil-${b.id}`, text: t(analyse.verbunden.has(b.id) ? "editor.listeneintrag" : "editor.listeneintragFehler", { name: bezeichnung(b), b: b.b, t: b.t }) });
+      const eintrag = t(analyse.verbunden.has(b.id) ? "editor.listeneintrag" : "editor.listeneintragFehler", { name: bezeichnung(b), b: b.b, t: b.t });
+      const text = neu.has(b.id) ? t("plan.geplant", { eintrag }) : geaendert.has(b.id) ? t("plan.geaendert", { eintrag }) : eintrag;
+      const knopf = h("button", { type: "button", class: "listeneintrag", "aria-pressed": String(b.id === ausgewaehlt), "data-testid": `bauteil-${b.id}`, text });
       knopf.addEventListener("click", () => ((ausgewaehlt = b.id), (ausgewaehlterPlatz = null), zeichne()));
       return knopf;
     };
@@ -390,6 +539,11 @@ export function oeffneEditor(k: EditorKontext): void {
         ];
       }),
     );
+    const weg = unterschied.entfernt;
+    abrissListe.replaceChildren(
+      ...(neu.size || weg.length ? [h("p", { class: "hilfe", text: t("plan.legende") })] : []),
+      ...(weg.length ? [h("ul", {}, ...weg.map((b) => h("li", { text: t("plan.abriss", { eintrag: t("editor.listeneintrag", { name: bezeichnung(b), b: b.b, t: b.t }) }) })))] : []),
+    );
     zeichneAuswahl();
     zukaufInfoSetzen();
   }
@@ -400,9 +554,10 @@ export function oeffneEditor(k: EditorKontext): void {
       auswahl.replaceChildren(h("p", { class: "hilfe", text: t("editor.nichtsAusgewaehlt") }));
       return;
     }
-    const w = wege.je.get(b.id);
+    const w = wege.je.get(b.id), neu = unterschied.neu.includes(b);
     const zeilen: (Node | null)[] = [
       h("h3", { text: bezeichnung(b) }),
+      neu ? h("p", { class: "fett", text: t("plan.nichtGekauft") }) : null,
       h("p", { text: t("editor.lageMasse", { x: b.x, y: b.y, b: b.b, t: b.t, flaeche: zahl(b.b * b.t) }) }),
       h("p", { "data-testid": "auswahl-kapazitaet", text: kapazitaetText(analyse.kapazitaet.get(b.id)!) }),
       h("p", { text: analyse.verbunden.has(b.id) ? t("editor.verbunden") : t("editor.nichtVerbunden") }),
@@ -425,40 +580,21 @@ export function oeffneEditor(k: EditorKontext): void {
     if (b.typ === "ladeplatz") {
       const kw = h("input", { id: "e-kw", type: "number", min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max, step: 1, value: b.ladeleistungKw ?? cfg.ladeleistungKw.standard, "data-testid": "auswahl-ladeleistung" });
       kw.addEventListener("change", () => {
-        if (setzeLadeleistung(hof, b.id, Number(kw.value), cfg)) aenderung();
+        if (planSetzeLadeleistung(plan, planKontext, b.id, Number(kw.value))) aenderung();
         else melde(t("editor.ladeleistungFehler", { min: cfg.ladeleistungKw.min, max: cfg.ladeleistungKw.max }));
       });
       zeilen.push(h("div", { class: "zweispaltig" }, h("label", { for: "e-kw", text: t("editor.ladeleistung") }), kw));
     }
     const erstattung = baukostenEur(b.typ, b, cfg) * cfg.abrissErstattung;
-    const abriss = h("button", { type: "button", "data-testid": "auswahl-abreissen", text: t("editor.abreissen", { erstattung: euro(erstattung) }) });
+    const abriss = h("button", { type: "button", "data-testid": "auswahl-abreissen", text: neu ? t("plan.entfernen") : t("editor.abreissen", { erstattung: euro(erstattung) }) });
     abriss.addEventListener("click", () => {
-      // Ein Bauteil, ohne das ein Bus keinen gültigen Platz mehr hätte, bleibt stehen (Annahme A3-22)
-      const belegt = k.belegung?.() ?? [];
-      const plan = planeAbriss(hof, b.id, belegt, k.ctx);
-      if (!plan) {
-        melde(t("editor.abrissBelegt", { name: bezeichnung(b) }));
-        return;
-      }
-      // Ein Teilabriss darf keinen Verbund unter dem Mindestmaß hinterlassen (A3d-19)
-      if (!teilabrissLaesstMindestmass(hof, b.id, k.ctx)) {
-        melde(t("editor.abrissZuKlein", { name: bezeichnung(b) }));
-        return;
-      }
-      // Busse im abgerissenen Hallenteil wechseln in ein verbleibendes Teil desselben Verbunds (A3d-18), Busse auf dem
-      // Rest einer Stellplatzfläche rücken auf den nächsten freien Platz (A3d-13)
-      for (const [busId, platz] of plan.umzug) {
-        const bus = k.spiel.fuhrpark.busse.find((x) => x.id === busId);
-        if (bus) bus.platz = platz;
-      }
-      // Flächen, die durch den Abriss verschmelzen oder ihre Reihen drehen und belegte Plätze verschieben würden, bleiben, wie sie sind (A3d-17)
-      wendeSchutzAn(hof, plan);
-      const e = abreissen(hof, k.spiel, b.id, cfg);
-      const texte = [t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e ?? 0) })];
-      const n = anzahlUmgesetzt(plan.umzug, belegt);
-      if (n) texte.push(n === 1 ? t("editor.umgesetztEins") : t("editor.umgesetzt", { n }));
+      const e = planReisseAb(plan, planKontext, b.id);
+      // Kein Bus verliert seinen Platz (A3-22), kein Verbund bleibt unter dem Mindestmaß (A3d-19)
+      if (!e.ok) return melde(t(e.fehler === "zuKlein" ? "editor.abrissZuKlein" : "editor.abrissBelegt", { name: bezeichnung(b) }));
+      const texte = [e.geplant ? t("plan.entfernt", { name: bezeichnung(b) }) : t("editor.abgerissen", { name: bezeichnung(b), erstattung: euro(e.erstattungEur) })];
+      if (e.umgesetzt) texte.push(e.umgesetzt === 1 ? t("plan.umgesetztEins") : t("plan.umgesetzt", { n: e.umgesetzt }));
       ausgewaehlt = null;
-      aenderung(texte.join(" "), plan);
+      aenderung(texte.join(" "), e);
     });
     zeilen.push(abriss);
     auswahl.replaceChildren(...zeilen.filter((z): z is Node => !!z));
@@ -495,17 +631,18 @@ export function oeffneEditor(k: EditorKontext): void {
     const bestaetigen = h("button", { type: "button", class: "primaer", "data-testid": "auswahl-flaeche-aendern-ja", hidden: true, text: t("editor.flaeche.aendernJa") });
     const neueWahl = (): FlaechenWahl => ({ ...groessen.find((x) => x.wert === neuGroesse.value)!.wahl, aufstellung: neuAufstellung.value as Aufstellung });
     const aendere = () => {
-      if (!aendereFlaeche(hof, b.id, neueWahl(), k.belegung?.() ?? [], k.ctx)) return melde(t("editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
+      const e = planAendereFlaeche(plan, planKontext, b.id, neueWahl());
+      if (!e.ok) return melde(t(e.fehler === "keinPlatz" ? "editor.flaeche.aendernKeinPlatz" : "editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
       ausgewaehlterPlatz = null;
-      aenderung(t("editor.flaeche.geaendert", { name: bezeichnung(b) }));
+      aenderung(t("editor.flaeche.geaendert", { name: bezeichnung(b) }), e);
     };
     aendern.addEventListener("click", () => {
-      const plan = planeFlaechenAenderung(hof, b.id, neueWahl(), k.ctx)!;
+      const folge = planeFlaechenAenderung(hof, b.id, neueWahl(), k.ctx)!;
       // Belegte Plätze zuerst prüfen, an einer Kopie
-      if (!aendereFlaeche(structuredClone(hof), b.id, neueWahl(), k.belegung?.() ?? [], k.ctx)) return melde(t("editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
-      if (plan.gesperrt) return melde(t("editor.flaeche.aendernKeinPlatz", { name: bezeichnung(b) }));
-      if (!plan.warnen) return aendere();
-      const { vorher, nachher } = plan;
+      if (!aendereFlaeche(structuredClone(hof), b.id, neueWahl(), belegt, k.ctx)) return melde(t("editor.flaeche.aendernBelegt", { name: bezeichnung(b) }));
+      if (folge.gesperrt) return melde(t("editor.flaeche.aendernKeinPlatz", { name: bezeichnung(b) }));
+      if (!folge.warnen) return aendere();
+      const { vorher, nachher } = folge;
       const alleErreichbar = vorher.alle === vorher.erreichbar && nachher.alle === nachher.erreichbar;
       melde(t(alleErreichbar ? "editor.flaeche.wenigerPlaetze" : "editor.flaeche.wenigerErreichbar", { vorher: vorher.alle, nachher: nachher.alle, erreichbarVorher: vorher.erreichbar, erreichbarNachher: nachher.erreichbar }));
       bestaetigen.hidden = false;
@@ -613,6 +750,16 @@ export function oeffneEditor(k: EditorKontext): void {
     for (let x = erste(f.x); x < f.x + f.b; x += schritt) linien.append(NS("line", { x1: x, y1: f.y, x2: x, y2: f.y + f.t, "vector-effect": "non-scaling-stroke" }));
     for (let y = erste(f.y); y < f.y + f.t; y += schritt) linien.append(NS("line", { x1: f.x, y1: y, x2: f.x + f.b, y2: y, "vector-effect": "non-scaling-stroke" }));
     svg.append(linien);
+    // Zum Abriss Geplantes bleibt blass mit Kreuz sichtbar, Neues darf darüber liegen
+    for (const b of unterschied.entfernt) {
+      const g = NS("g", { "data-abriss": b.id, "pointer-events": "none", stroke: Z.bauteilRand, "stroke-width": 1, "stroke-dasharray": "2 3" });
+      g.append(
+        NS("rect", { x: b.x, y: b.y, width: b.b, height: b.t, fill: cfg.bauteile[b.typ].farbe, "fill-opacity": 0.25, "vector-effect": "non-scaling-stroke" }),
+        NS("line", { x1: b.x, y1: b.y, x2: b.x + b.b, y2: b.y + b.t, "vector-effect": "non-scaling-stroke" }),
+        NS("line", { x1: b.x + b.b, y1: b.y, x2: b.x, y2: b.y + b.t, "vector-effect": "non-scaling-stroke" }),
+      );
+      svg.append(g);
+    }
     for (const b of hof.bauteile) {
       const g = NS("g", { "data-bauteil": b.id, "data-typ": b.typ });
       const imVerbund = (analyse.verbundVon.get(b.id)?.teile.length ?? 1) > 1;
@@ -648,15 +795,25 @@ export function oeffneEditor(k: EditorKontext): void {
       zeichneMuster(g, fl.muster, fl.angeschlossen, flaeche === fl.id ? nr : undefined);
       svg.append(g);
     }
-    // Busse als kleine Rechtecke auf ihren Plätzen (Konzept: Optik), in ihrer Lackierung
-    const busse = k.busse?.() ?? [];
+    // Geplantes ist gestrichelt umrandet, über den Nachbarn, damit der Rand ganz zu sehen ist
+    for (const b of unterschied.neu) {
+      const g = NS("g", { "data-geplant": b.id, "pointer-events": "none" });
+      const lage = { x: b.x, y: b.y, width: b.b, height: b.t, fill: "none", "vector-effect": "non-scaling-stroke" };
+      if (b.id !== ausgewaehlt) g.append(NS("rect", { ...lage, stroke: Z.grund, "stroke-width": 3 }));
+      g.append(NS("rect", { ...lage, stroke: Z.geplant, "stroke-width": 2.5, "stroke-dasharray": "7 5", "data-testid": "geplant-rand" }));
+      svg.append(g);
+    }
+    // Busse als kleine Rechtecke auf ihren Plätzen (Konzept: Optik), in ihrer Lackierung; geplante Umzüge sind schon zu sehen
+    const planPlatz = new Map(belegt.map((b) => [b.busId, b.platz]));
+    const busse = (k.busse?.() ?? []).map((b) => ({ ...b, platz: planPlatz.get(b.busId) ?? b.platz }));
     const inHalle = hallenplatzJeBus(hof, analyse, busse.map((b) => ({ busId: b.busId, platz: b.platz, mass: b })), cfg);
     for (const bus of busse) {
       // Auf einer Stellplatzfläche steht der Bus auf seinem Platz im Muster (A3d-11)
       const fp = bus.platz;
       const flaechenPlatz = fp.art === "flaeche" ? [...analyse.flaechen.values()].flatMap((fl) => fl.muster.plaetze).find((pl) => Math.abs(pl.x - fp.x) < 1e-6 && Math.abs(pl.y - fp.y) < 1e-6) : undefined;
       // In der Halle auf seinem Streifen, mit der Stirnseite zur Zufahrt (A3d-5, A3d-18)
-      const p = flaechenPlatz ?? inHalle.get(bus.busId) ?? hof.bauteile.find((x) => x.id === bus.platz.id);
+      // Ein Bus, dessen Platz der Plan abreißt, steht noch dort: Er sperrt den Kauf
+      const p = flaechenPlatz ?? inHalle.get(bus.busId) ?? [...hof.bauteile, ...unterschied.entfernt].find((x) => x.id === bus.platz.id);
       if (!p) continue;
       const hoch = p.t >= p.b;
       const [bw, bh] = hoch ? [bus.breiteM, bus.laengeM] : [bus.laengeM, bus.breiteM];
@@ -719,10 +876,10 @@ export function oeffneEditor(k: EditorKontext): void {
     marke = null;
     gezeigt = "";
   }
-  /** Warum sich das Rechteck hier nicht bauen lässt (ohne belegte Plätze); der Rahmen wird dann rot und schraffiert. */
+  /** Warum sich das Rechteck hier nicht bauen lässt (ohne belegte Plätze); der Rahmen wird dann rot und schraffiert. Geplant werden darf über den Kontostand hinaus. */
   function pruefeVorschau(rahmen: SVGElement, typ: BauteilTyp, r: Rechteck): BauFehler | null {
     const leer = r.b === 0 || r.t === 0;
-    const grund = leer ? null : pruefeLage(hof, typ, r, k.ctx) ?? (k.spiel.kontostandEur < baukostenEur(typ, r, cfg) ? "geldFehlt" : null);
+    const grund = leer ? null : pruefeLage(hof, typ, r, k.ctx);
     rahmen.setAttribute("stroke", grund ? Z.nichtVerbunden : Z.text);
     rahmen.setAttribute("fill", grund ? "url(#schraffur)" : cfg.bauteile[typ].farbe);
     return grund;
@@ -945,6 +1102,7 @@ export function oeffneEditor(k: EditorKontext): void {
   const texte = geloestTexte(beimOeffnen);
   if (texte.length) melde(texte.join(" "), true);
   zeichne();
+  zeichnePlan();
   zeigeBaukosten();
   (werkzeuge.querySelector("input") as HTMLInputElement).focus();
 }

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import config from "../src/config/config.json" with { type: "json" };
-import { baueStellplatz, spielMitHofUndBus } from "./hilfen";
+import { baueStellplatz, kaufePlan, spielMitHofUndBus } from "./hilfen";
 
 // Oberflächentest Etappe 2: Katalogfehler beim Start, Standort wählen, Grundstück kaufen, Betriebshof im Editor bauen.
 
@@ -80,7 +80,7 @@ test("Betriebshof: Katalogfehler, Standort wählen, Grundstück kaufen, Layout b
 
   // Bauen mit Eingabe (Tastatur)
   await baueStellplatz(page, 4, 1);
-  await expect(page.getByTestId("editor-meldung")).toContainText("gebaut");
+  await expect(page.getByTestId("editor-meldung")).toContainText("geplant für");
   await expect(page.getByTestId("editor-gueltig")).toContainText("ungültig");
   await baueMitEingabe(page, "tor", { x: 0, y: 16, b: 4, t: 7 });
   await baueMitEingabe(page, "fahrweg", { x: 4, y: 16, b: 46, t: 7 });
@@ -124,6 +124,7 @@ test("Betriebshof: Katalogfehler, Standort wählen, Grundstück kaufen, Layout b
   await page.getByTestId("zukauf-kaufen").click();
   await expect(page.getByTestId("editor-grundstueck")).toContainText("60 × 40 m");
 
+  await kaufePlan(page);
   // Zurück zur Karte: Betriebshof ist eingezeichnet, Menü öffnet den Editor wieder
   await page.getByTestId("editor-schliessen").click();
   await expect(editor).toHaveCount(0);
@@ -143,6 +144,7 @@ test("Einzelner Stellplatz: feste Größe wählen, per Klick setzen, Ausrichtung
   await page.getByTestId("zukauf-meter").fill("60");
   await page.getByTestId("zukauf-kaufen").click();
   await expect(page.getByTestId("editor-grundstueck")).toContainText("50 × 100");
+  await kaufePlan(page);
 
   // Die Stellplatzfläche steht direkt unter dem Stellplatz
   const werkzeuge = await page.locator("input[name=werkzeug]").evaluateAll((l) => l.map((i) => (i as HTMLInputElement).value));
@@ -200,9 +202,11 @@ test("Einzelner Stellplatz: feste Größe wählen, per Klick setzen, Ausrichtung
   const vorher = await konto();
   for (const x of [24, 28, 32]) {
     await maus(x, 8.5, true);
-    await expect(page.getByTestId("editor-meldung")).toContainText("gebaut");
+    await expect(page.getByTestId("editor-meldung")).toContainText("geplant für");
   }
   await expect(plaetze).toHaveCount(7);
+  expect(await konto()).toBe(vorher);
+  await kaufePlan(page);
   expect(vorher - (await konto())).toBeCloseTo(3 * 7200, 2);
   await page.mouse.move(0, 0);
   await expect(vorschau).toHaveCount(0);

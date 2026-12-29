@@ -9,6 +9,18 @@ export async function baueStellplatz(page: Page, x: number, y: number) {
   await page.getByTestId("e-y").press("Enter");
 }
 
+/** Eurobetrag aus einem angezeigten Text, bei mehreren Zahlen der Treffer des Musters. */
+export async function euroWert(l: Locator, muster = /(-?[\d.]+,\d{2})/): Promise<number> {
+  const m = muster.exec((await l.innerText()).replace(/[\u2212\u2013]/g, "-"));
+  return m ? Number(m[1].replaceAll(".", "").replace(",", ".")) : NaN;
+}
+
+/** Kauft im offenen Editor, was geplant ist (A3d-24); danach ist nichts mehr geplant. */
+export async function kaufePlan(page: Page) {
+  await page.getByTestId("plan-kaufen").click();
+  await expect(page.getByTestId("plan-grund")).toContainText("Noch nichts geplant");
+}
+
 /** Neues Spiel mit Betriebshof (Tor, Fahrweg, Stellplätze, Werkstatt, Büro) und einem gekauften Elektrobus. */
 export async function spielMitHofUndBus(page: Page, firma = "Linien Test") {
   await page.goto("./?test");
@@ -33,6 +45,7 @@ export async function spielMitHofUndBus(page: Page, firma = "Linien Test") {
   await bau("werkstatt", [4, 23, 5, 15]);
   await bau("buero", [27, 23, 4, 4]);
   await expect(page.getByTestId("editor-betrieb")).toHaveText(/✔ Betriebsbereit/);
+  await kaufePlan(page);
   await page.getByTestId("editor-schliessen").click();
   await page.getByTestId("menu-fahrzeugmarkt").click();
   const markt = page.getByTestId("fenster-fahrzeugmarkt");

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { baueStellplatz } from "./hilfen";
+import { baueStellplatz, kaufePlan } from "./hilfen";
 
 // Oberflächentest Etappe 3a: Menüleiste, Neukauf mit Konfiguration, Gebrauchtkauf, Fahrzeugliste, Verkauf, Personal.
 
@@ -32,6 +32,7 @@ async function spielMitHof(page: Page) {
   await bau("werkstatt", [4, 23, 5, 15]);
   await bau("buero", [27, 23, 4, 4]);
   await expect(page.getByTestId("editor-betrieb")).toHaveText(/✔ Betriebsbereit/);
+  await kaufePlan(page);
   await page.getByTestId("editor-schliessen").click();
 }
 

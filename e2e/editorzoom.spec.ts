@@ -181,7 +181,7 @@ test("Draufsicht: zoomen, verschieben, und beides trifft beim Bauen und Auswähl
   expect(await ausschnitt(page)).toEqual(jetzt);
   // Bauen mit Eingabe ändert den Ausschnitt nicht, auch wenn der Platz außerhalb liegt
   await baueStellplatz(page, 30, 1);
-  await expect(page.getByTestId("editor-meldung")).toContainText("gebaut");
+  await expect(page.getByTestId("editor-meldung")).toContainText("geplant für");
   expect(await ausschnitt(page)).toEqual(jetzt);
   await page.getByTestId("zoom-ganz").click();
   expect((await ausschnitt(page)).t).toBeCloseTo(ganz.t, 6);

@@ -1,6 +1,6 @@
 import { config } from "../config";
 import { ladeHof, serialisiereHof } from "../depot/hof";
-import { ladePlan, planLeer, serialisierePlan, type HofPlan } from "../fleet/plan";
+import { ladePlan, planOffen, serialisierePlan, type HofPlan } from "../fleet/plan";
 import { ladeFuhrpark, serialisiereFuhrpark } from "../fleet/speichern";
 import { ladeNetz } from "../linien/speichern";
 import { neuesNetz, type Netz } from "../linien/typen";
@@ -47,7 +47,7 @@ export function spielstandDaten(s: SpielZustand): SpielstandDaten {
     gemeinde: structuredClone(s.gemeinde),
     freischaltungen: structuredClone(s.freischaltungen),
     betriebshof: s.betriebshof ? serialisiereHof(s.betriebshof) : null,
-    ...(s.betriebshof && s.hofplan && (s.hofplan.schritte.length || !planLeer(s.hofplan, s.betriebshof)) ? { hofplan: serialisierePlan(s.hofplan) } : {}),
+    ...(s.betriebshof && s.hofplan && planOffen(s.hofplan, s.betriebshof) ? { hofplan: serialisierePlan(s.hofplan) } : {}),
     zeit: s.zeit,
     zufall: s.zufall.zustand,
     fuhrpark: serialisiereFuhrpark(s.fuhrpark),
